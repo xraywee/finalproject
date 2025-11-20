@@ -2,7 +2,8 @@ from __future__ import annotations
 import pygame as pg
 from .entity import Entity
 from src.core.services import input_manager
-from src.utils import Position, PositionCamera, GameSettings, Logger
+from src.utils import Position, PositionCamera, GameSettings, Logger, Direction
+
 from src.core import GameManager
 import math
 from typing import override
@@ -16,10 +17,40 @@ class Player(Entity):
 
     @override
     def update(self, dt: float) -> None:
-        dis = Position(0, 0)
         '''
         [TODO HACKATHON 2]
         Calculate the distance change, and then normalize the distance
+        '''
+        dx, dy = 0.0, 0.0
+        if input_manager.key_down(pg.K_LEFT) or input_manager.key_down(pg.K_a):
+            dx -= 1.0
+            self.direction = Direction.LEFT
+            self.animation.switch("left")
+            # self.direction = Direction.Right
+        if input_manager.key_down(pg.K_RIGHT) or input_manager.key_down(pg.K_d):
+            dx += 1.0
+            self.direction = Direction.RIGHT
+            self.animation.switch("right")
+
+        if input_manager.key_down(pg.K_UP) or input_manager.key_down(pg.K_w):
+            dy -= 1.0
+            self.direction = Direction.UP
+            self.animation.switch("up")
+        if input_manager.key_down(pg.K_DOWN) or input_manager.key_down(pg.K_s):
+            dy += 1.0
+            self.direction = Direction.DOWN
+            self.animation.switch("down")
+
+        if dx != 0.0 and dy != 0.0:
+            dx =  dx/ (2**0.5)
+            dy = dy/ (2**0.5)
+
+        dx *= self.speed * dt
+        dy *= self.speed * dt
+
+            
+        
+        '''
         
         [TODO HACKATHON 4]
         Check if there is collision, if so try to make the movement smooth
@@ -41,14 +72,27 @@ class Player(Entity):
             dis.y += ...
         
         self.position = ...
-        '''
+        # # '''
+
+        if dx != 0:
+            new = self.position.x + dx
+            if self.game_manager.check_collision(pg.Rect(int(new), int(self.position.y), GameSettings.TILE_SIZE, GameSettings.TILE_SIZE)):
+                self.position.x = self._snap_to_grid(self.position.x)
+            else:
+                 self.position.x = new
+        if dy != 0:
+            new = self.position.y + dy
+            if self.game_manager.check_collision(pg.Rect(int(self.position.x), int(new), GameSettings.TILE_SIZE, GameSettings.TILE_SIZE)):
+                self.position.y = self._snap_to_grid(self.position.y)
+            else:
+                self.position.y = new
         
-        # Check teleportation
+
         tp = self.game_manager.current_map.check_teleport(self.position)
         if tp:
             dest = tp.destination
             self.game_manager.switch_map(dest)
-                
+
         super().update(dt)
 
     @override

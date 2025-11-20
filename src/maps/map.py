@@ -46,14 +46,35 @@ class Map:
         Return True if collide if rect param collide with self._collision_map
         Hint: use API colliderect and iterate each rectangle to check
         '''
+        for r in self._collision_map:
+            if rect.colliderect(r):
+                return True
         return False
         
+    # def check_teleport(self, pos: Position) -> Teleport | None:
+    #     '''[TODO HACKATHON 6] 
+    #     Teleportation: Player can enter a building by walking into certain tiles defined inside saves/*.json, and the map will be changed
+    #     Hint: Maybe there is an way to switch the map using something from src/core/managers/game_manager.py called switch_... 
+    #     '''
+    #     player_rect = pg.Rect(
+    #         int(pos.x),
+    #         int(pos.y),
+    #         GameSettings.TILE_SIZE,
+    #         GameSettings.TILE_SIZE
+    #     )
+
+    #     return None
     def check_teleport(self, pos: Position) -> Teleport | None:
-        '''[TODO HACKATHON 6] 
-        Teleportation: Player can enter a building by walking into certain tiles defined inside saves/*.json, and the map will be changed
-        Hint: Maybe there is an way to switch the map using something from src/core/managers/game_manager.py called switch_... 
-        '''
+
+        player = pg.Rect(int(pos.x), int(pos.y), GameSettings.TILE_SIZE, GameSettings.TILE_SIZE)
+
+        for tel in self.teleporters:
+            area = pg.Rect(int(tel.pos.x), int(tel.pos.y), GameSettings.TILE_SIZE, GameSettings.TILE_SIZE)
+            if player.colliderect(area):
+                return tel
+
         return None
+
 
     def _render_all_layers(self, target: pg.Surface) -> None:
         for layer in self.tmxdata.visible_layers:
@@ -85,7 +106,12 @@ class Map:
                         Append the collision rectangle to the rects[] array
                         Remember scale the rectangle with the TILE_SIZE from settings
                         '''
-                        pass
+                        rects.append(pg.Rect(
+                            x * GameSettings.TILE_SIZE,
+                            y * GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE
+                        ))
         return rects
 
     @classmethod

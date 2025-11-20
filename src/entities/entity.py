@@ -43,7 +43,7 @@ class Entity:
         [TODO HACKATHON 3]
         Implement the correct algorithm of player camera
         '''
-        return PositionCamera(int(self.position.x), int(self.position.y))
+        return PositionCamera(int(self.position.x - GameSettings.SCREEN_WIDTH//2), int(self.position.y - GameSettings.SCREEN_HEIGHT // 2))
         
     def to_dict(self) -> dict[str, object]:
         return {

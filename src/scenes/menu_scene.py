@@ -20,8 +20,14 @@ class MenuScene(Scene):
         px, py = GameSettings.SCREEN_WIDTH // 2, GameSettings.SCREEN_HEIGHT * 3 // 4
         self.play_button = Button(
             "UI/button_play.png", "UI/button_play_hover.png",
-            px + 50, py, 100, 100,
+            px-50, py, 100, 100,
             lambda: scene_manager.change_scene("game")
+        )
+        ##
+        self.play_button2 = Button(
+            "UI/button_setting.png", "UI/button_setting_hover.png",
+            px + 400, py - 300, 100, 100,
+            lambda: scene_manager.change_scene("setting")
         )
         
     @override
@@ -39,8 +45,10 @@ class MenuScene(Scene):
             scene_manager.change_scene("game")
             return
         self.play_button.update(dt)
+        self.play_button2.update(dt)
 
     @override
     def draw(self, screen: pg.Surface) -> None:
         self.background.draw(screen)
         self.play_button.draw(screen)
+        self.play_button2.draw(screen)
