@@ -118,6 +118,7 @@ class GameScene(Scene):
 
         # 字型
         self.bp_font_title = pg.font.Font("assets/fonts/Pokemon Solid.ttf", 55)
+        self.bp_font_texttitle = pg.font.Font("assets/fonts/Minecraft.ttf", 32)
         self.bp_font_text = pg.font.Font("assets/fonts/Minecraft.ttf", 24)
 
         # 返回按鈕（位置沿用你的，但要用絕對座標）
@@ -248,8 +249,6 @@ class GameScene(Scene):
             btn_h,
             on_click=self._load_game,
         )
-
-    # ---------- Scene 生命周期 ----------
 
     @override
     def enter(self) -> None:
@@ -386,31 +385,75 @@ class GameScene(Scene):
         # ----- 左側：Monsters -----
         x = self.bp_panel_x + 60
         y = self.bp_panel_y + 140
-        lh = 30
+        lh = 50
 
-        title_m = self.bp_font_text.render("Monsters:", True, (20, 20, 20))
+        title_m = self.bp_font_texttitle.render("Monsters:", True, (20, 20, 20))
         screen.blit(title_m, (x, y))
 
         y += lh
         for m in bag._monsters_data:
+        # --- NEW: 顯示 icon ---
+            if m["sprite_path"]:
+                icon = pg.image.load("assets/images/" + m["sprite_path"]).convert_alpha()
+                icon = pg.transform.scale(icon, (32, 32))
+                screen.blit(icon, (x, y))
+
+                text_offset_x = x + 40   # 文字往右挪，避免蓋到 icon
+            else:
+                text_offset_x = x
+
+            # 原本的文字顯示
             line = f"{m['name']}  Lv.{m['level']}  HP {m['hp']}/{m['max_hp']}"
             s = self.bp_font_text.render(line, True, (30, 30, 30))
-            screen.blit(s, (x, y))
-            y += lh
+            screen.blit(s, (text_offset_x, y))
+
+            y += 40    # 行距稍微變大（原本 30 → 40）
 
         # ----- 右側：Items -----
         x = self.bp_panel_x + self.bp_panel_w // 2 + 40
         y = self.bp_panel_y + 140
 
-        title_i = self.bp_font_text.render("Items:", True, (20, 20, 20))
+        title_i = self.bp_font_texttitle.render("Items:", True, (20, 20, 20))
         screen.blit(title_i, (x, y))
 
         y += lh
         for it in bag._items_data:
+        # --- NEW: 顯示 icon ---
+            if it["sprite_path"]:
+                icon = pg.image.load("assets/images/" + it["sprite_path"]).convert_alpha()
+                icon = pg.transform.scale(icon, (32, 32))
+                screen.blit(icon, (x, y))
+
+                text_offset_x = x + 40
+            else:
+                text_offset_x = x
+
+            # 原本的文字顯示
             line = f"{it['name']}  x{it['count']}"
             s = self.bp_font_text.render(line, True, (30, 30, 30))
-            screen.blit(s, (x, y))
-            y += lh
+            screen.blit(s, (text_offset_x, y))
+
+            y += 40
+
+
+    def _check_bush_interaction(self) -> None:
+        """玩家踩在草叢上，按 SPACE 就進入抓寶 scene"""
+        if not self.game_manager.player:
+            return
+
+        # 玩家目前碰撞箱（動畫 rect）
+        player_rect = self.game_manager.player.animation.rect
+
+        # 目前地圖的草叢格子
+        bush_rects = self.game_manager.current_map.get_bush_rects()
+
+        for r in bush_rects:
+            if player_rect.colliderect(r):
+                # 有踩在草叢上，再按 SPACE 觸發事件
+                if input_manager.key_pressed(pg.K_SPACE):
+                    from src.core.services import scene_manager
+                    scene_manager.change_scene("bush")   # 等一下會做 BushScene
+                break
 
     
     # ---------- Update / Draw ----------
@@ -444,7 +487,9 @@ class GameScene(Scene):
                 self.game_manager.player.position.y,
                 self.game_manager.current_map.path_name,
             )
-
+        # ⭐ 在這裡檢查草叢互動（沒有 overlay 時才會走到這裡）
+        self._check_bush_interaction()
+        
             # 如果背包開著，只更新背包按鈕
         if self.backpack_overlay_visible:
             self.backpack_back_button.update(dt)

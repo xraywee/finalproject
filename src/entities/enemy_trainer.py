@@ -56,7 +56,7 @@ class EnemyTrainer(Entity):
         self._movement.update(self, dt)
         self._has_los_to_player()
         if self.detected and input_manager.key_pressed(pygame.K_SPACE):
-            pass
+            scene_manager.change_scene("battle")
         self.animation.update_pos(self.position)
 
     @override
@@ -85,6 +85,24 @@ class EnemyTrainer(Entity):
         '''
         TODO: Create hitbox to detect line of sight of the enemies towards the player
         '''
+        if self.max_tiles is None:
+            return None
+
+        tile = GameSettings.TILE_SIZE
+        w = self.animation.rect.width
+        h = self.animation.rect.height
+
+        x = self.position.x
+        y = self.position.y
+
+        if self.los_direction == Direction.UP:
+            return pygame.Rect(x, y - tile * self.max_tiles, w, tile * self.max_tiles)
+        elif self.los_direction == Direction.DOWN:
+            return pygame.Rect(x, y + h, w, tile * self.max_tiles)
+        elif self.los_direction == Direction.LEFT:
+            return pygame.Rect(x - tile * self.max_tiles, y, tile * self.max_tiles, h)
+        elif self.los_direction == Direction.RIGHT:
+            return pygame.Rect(x + w, y, tile * self.max_tiles, h)
         return None
 
     def _has_los_to_player(self) -> None:
@@ -100,7 +118,29 @@ class EnemyTrainer(Entity):
         TODO: Implement line of sight detection
         If it's detected, set self.detected to True
         '''
-        self.detected = False
+        player = self.game_manager.player
+        if player is None:
+            self.detected = False
+            return
+
+        los_rect = self._get_los_rect()
+        if los_rect is None:
+            self.detected = False
+            return
+
+        player_rect = player.animation.rect
+
+        if los_rect.colliderect(player_rect):
+            self.detected = True
+            # 更新驚嘆號位置，讓它跟著敵人頭上
+            self.warning_sign.update_pos(
+                Position(
+                    self.position.x + GameSettings.TILE_SIZE // 4,
+                    self.position.y - GameSettings.TILE_SIZE // 2,
+                )
+            )
+        else:
+            self.detected = False
 
     @classmethod
     @override

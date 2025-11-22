@@ -13,6 +13,7 @@ class Map:
     # Rendering Properties
     _surface: pg.Surface
     _collision_map: list[pg.Rect]
+    
 
     def __init__(self, path: str, tp: list[Teleport], spawn: Position):
         self.path_name = path
@@ -28,6 +29,27 @@ class Map:
         self._render_all_layers(self._surface)
         # Prebake the collision map
         self._collision_map = self._create_collision_map()
+        # Bush layer
+        self._bush_rects = self._create_bush_rects()
+
+    def _create_bush_rects(self) -> list[pg.Rect]:
+        """從 tmx 裡找名字包含 'bush' 的 layer（PokemonBush），做成 rect 陣列"""
+        rects: list[pg.Rect] = []
+        for layer in self.tmxdata.visible_layers:
+            if isinstance(layer, pytmx.TiledTileLayer) and "bush" in layer.name.lower():
+                for x, y, gid in layer:
+                    if gid != 0:
+                        rects.append(pg.Rect(
+                            x * GameSettings.TILE_SIZE,
+                            y * GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                        ))
+        return rects
+
+    def get_bush_rects(self) -> list[pg.Rect]:
+        """給外面（GameScene）拿草叢 hitbox 用"""
+        return self._bush_rects
 
     def update(self, dt: float):
         return

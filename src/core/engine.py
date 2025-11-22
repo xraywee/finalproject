@@ -6,6 +6,9 @@ from .services import scene_manager, input_manager
 from src.scenes.menu_scene import MenuScene
 from src.scenes.game_scene import GameScene
 from src.scenes.setting_scene import settingScene
+from src.scenes.battle_scene import BattleScene
+from src.scenes.bush_scene import BushScene
+
 class Engine:
 
     screen: pg.Surface              # Screen Display of the Game
@@ -26,6 +29,9 @@ class Engine:
         scene_manager.register_scene("menu", MenuScene())
         scene_manager.register_scene("game", GameScene())
         scene_manager.register_scene("setting", settingScene())
+        scene_manager.register_scene("battle", BattleScene())
+        scene_manager.register_scene("bush", BushScene())
+
 
         '''
         [TODO HACKATHON 5]
