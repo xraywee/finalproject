@@ -102,14 +102,6 @@ class GameScene(Scene):
         # BAG
         self.backpack_overlay_visible = False
 
-        # # 用同一張 panel 圖（也可以之後換成別的）
-        # self.backpack_panel_sprite = Sprite(
-        #     "UI/raw/UI_Flat_Frame01a.png",
-        #     (panel_w, panel_h)
-        # )
-        
-        # self.backpack_panel_sprite.rect.topleft = (panel_x, panel_y)
-        
         self.bp_panel_w = int(GameSettings.SCREEN_WIDTH * 0.75)
         self.bp_panel_h = int(GameSettings.SCREEN_HEIGHT * 0.65)
         self.bp_panel_x = (GameSettings.SCREEN_WIDTH - self.bp_panel_w) // 2
@@ -132,6 +124,8 @@ class GameScene(Scene):
             btn_size,
             on_click=self._close_backpack_overlay
         )
+        # Reset Popup 狀態
+        self.reset_popup = False
 
 
         # ---------- 音量控制 ----------
@@ -229,9 +223,10 @@ class GameScene(Scene):
 
         save_x = panel_w + 195
         load_x = save_x - btn_w - 10
+        reset_x = load_x - btn_w -  10
 
         self.save_button = Button(
-            "UI/button_save.png",          # 之後可以換成真正的 SAVE 圖
+            "UI/button_save.png",          
             "UI/button_save_hover.png",
             save_x,
             btn_y,
@@ -241,7 +236,7 @@ class GameScene(Scene):
         )
 
         self.load_button = Button(
-            "UI/button_load.png",          # 之後可以換成真正的 LOAD 圖
+            "UI/button_load.png",        
             "UI/button_load_hover.png",
             load_x,
             btn_y,
@@ -249,6 +244,34 @@ class GameScene(Scene):
             btn_h,
             on_click=self._load_game,
         )
+        self.reset_button = Button(
+            "ingame_ui/options7.png",
+            "ingame_ui/options7.png",
+            reset_x,
+            btn_y,
+            btn_w,
+            btn_h,
+            on_click=self._open_reset_popup,
+        )
+        # Reset popup buttons
+        yes_x = GameSettings.SCREEN_WIDTH // 2 - 130
+        no_x  = GameSettings.SCREEN_WIDTH // 2 + 30
+        p_y   = GameSettings.SCREEN_HEIGHT // 2 + 40
+
+        self.yes_button = Button(
+            "UI/raw/UI_Flat_ButtonCheck01a.png",
+            "UI/raw/UI_Flat_ButtonCheck01a.png",
+            yes_x, p_y, 90, 50,
+            on_click=self._confirm_reset
+        )
+
+        self.no_button = Button(
+            "UI/raw/UI_Flat_ButtonCross01a.png",
+            "UI/raw/UI_Flat_ButtonCross01a.png",
+            no_x, p_y, 90, 50,
+            on_click=self._cancel_reset
+        )
+
 
     @override
     def enter(self) -> None:
@@ -300,8 +323,6 @@ class GameScene(Scene):
 
 
     def _update_settings_ui(self, dt: float) -> None:
-        """只在 settings overlay 開啟時呼叫"""
-        # 更新「現在那一個」靜音按鈕
         if self.is_muted:
             self.mute_button_off.update(dt)
         else:
@@ -310,28 +331,32 @@ class GameScene(Scene):
         self.settings_back_button.update(dt)
         self.save_button.update(dt)
         self.load_button.update(dt)
+        self.reset_button.update(dt)
 
+        if self.reset_popup:
+            self.yes_button.update(dt)
+            self.no_button.update(dt)
+            return
+
+        # 下面才是 slider 拖曳的處理
         mx, my = input_manager.mouse_pos
 
-        # 如果剛按下滑鼠左鍵，而且點到 slider 或 knob，就開始拖
         if input_manager.mouse_pressed(1):
             knob_rect = self._get_knob_rect()
             if knob_rect.collidepoint((mx, my)) or self._slider_rect.collidepoint((mx, my)):
                 self._dragging_slider = True
 
-        # 正在拖曳時，根據滑鼠 X 更新音量
         if self._dragging_slider and input_manager.mouse_down(1):
             t = (mx - self._slider_rect.left) / self._slider_rect.width
-            t = max(0.0, min(1.0, t))  # clamp 到 0~1
+            t = max(0.0, min(1.0, t))
             self.volume = t
             self._apply_volume()
 
-        # 放開滑鼠就停止拖曳
         if self._dragging_slider and input_manager.mouse_released(1):
             self._dragging_slider = False
 
+
     def _save_game(self) -> None:
-        """在設定視窗中按下 Save 時呼叫"""  
         try:
             # 確保 saves 資料夾存在
             import os
@@ -346,7 +371,6 @@ class GameScene(Scene):
             Logger.error(f"Save failed: {e}")
 
     def _load_game(self) -> None:
-        """在設定視窗中按下 Load 時呼叫"""
         try:
             manager = GameManager.load("saves/game0.json")
             if manager is not None:
@@ -363,7 +387,46 @@ class GameScene(Scene):
             Logger.error("Save file not found: saves/game0.json")
         except Exception as e:
             Logger.error(f"Load failed: {e}")
-    
+    def _reset_game(self) -> None:
+        import shutil
+        try:
+            # 覆蓋目前存檔
+            shutil.copy("saves/backup.json", "saves/game0.json")
+            Logger.info("Game reset to initial state.")
+
+            # 重新載入遊戲管理器
+            manager = GameManager.load("saves/game0.json")
+            if manager:
+                self.game_manager = manager
+                Logger.info("Initial map + player loaded successfully.")
+
+            # 同步音量
+            self.volume = GameSettings.AUDIO_VOLUME
+            self._prev_volume = self.volume
+            self._apply_volume()
+
+        except Exception as e:
+            Logger.error(f"Reset failed: {e}")
+    def _open_reset_popup(self):
+        self.reset_popup = True
+
+    def _cancel_reset(self):
+        self.reset_popup = False
+
+    def _confirm_reset(self):
+        import shutil
+        try:
+            shutil.copy("saves/backup.json", "saves/game0.json")
+            Logger.info("Reset → backup.json 覆蓋 game0.json")
+
+            manager = GameManager.load("saves/game0.json")
+            if manager:
+                self.game_manager = manager
+
+            self.reset_popup = False
+        except Exception as e:
+            Logger.error(f"Reset failed: {e}")
+
 
     def _draw_backpack_overlay(self, screen: pg.Surface):
         # 半透明遮罩
@@ -379,7 +442,6 @@ class GameScene(Scene):
         title = self.bp_font_title.render("B A G", True, (20, 20, 20))
         screen.blit(title, (self.bp_panel_x + 40, self.bp_panel_y + 30))
 
-        # 資料來源：GameScene 自己的 manager.bag
         bag = self.game_manager.bag
 
         # ----- 左側：Monsters -----
@@ -398,16 +460,15 @@ class GameScene(Scene):
                 icon = pg.transform.scale(icon, (32, 32))
                 screen.blit(icon, (x, y))
 
-                text_offset_x = x + 40   # 文字往右挪，避免蓋到 icon
+                text_offset_x = x + 40 
             else:
                 text_offset_x = x
 
-            # 原本的文字顯示
             line = f"{m['name']}  Lv.{m['level']}  HP {m['hp']}/{m['max_hp']}"
             s = self.bp_font_text.render(line, True, (30, 30, 30))
             screen.blit(s, (text_offset_x, y))
 
-            y += 40    # 行距稍微變大（原本 30 → 40）
+            y += 40 
 
         # ----- 右側：Items -----
         x = self.bp_panel_x + self.bp_panel_w // 2 + 40
@@ -494,6 +555,7 @@ class GameScene(Scene):
         if self.backpack_overlay_visible:
             self.backpack_back_button.update(dt)
             return
+        
 
         
         # 更新右上角按鈕
@@ -534,6 +596,7 @@ class GameScene(Scene):
         self.settings_button.draw(screen)
         self.bag_button.draw(screen)
 
+
         # 如果設定 overlay 開著，就疊在最上面
         if self.settings_overlay_visible:
             # 1. 黑色半透明背景
@@ -567,6 +630,33 @@ class GameScene(Scene):
 
             self.save_button.draw(screen)
             self.load_button.draw(screen)
+            self.reset_button.draw(screen)
+            # 如果彈窗開啟 → 先畫半透明黑幕
+            if self.reset_popup:
+                popup_bg = pg.Surface((GameSettings.SCREEN_WIDTH, GameSettings.SCREEN_HEIGHT), pg.SRCALPHA)
+                popup_bg.fill((0, 0, 0, 180))
+                screen.blit(popup_bg, (0, 0))
+
+                # Popup panel
+                w, h = 400, 220
+                popup_x = GameSettings.SCREEN_WIDTH // 2 - w // 2
+                popup_y = GameSettings.SCREEN_HEIGHT // 2 - h // 2
+
+                pg.draw.rect(screen, (250, 250, 250), (popup_x, popup_y, w, h))
+                pg.draw.rect(screen, (30, 30, 30), (popup_x, popup_y, w, h), 4)
+
+                # 文字
+                txt = self.ui_font.render("Are you sure", True, (0, 0, 0))
+                rect = txt.get_rect(center=( GameSettings.SCREEN_WIDTH // 2, GameSettings.SCREEN_HEIGHT // 2 - 50))
+                screen.blit(txt,rect)
+                txt1 = self.ui_font.render("you wanna reset?", True, (0, 0, 0))
+                rect = txt1.get_rect(center=( GameSettings.SCREEN_WIDTH // 2, GameSettings.SCREEN_HEIGHT // 2 - 10))
+                screen.blit(txt1,rect)
+    
+                # YES / NO 按鈕
+                self.yes_button.draw(screen)
+                self.no_button.draw(screen)
+
 
             self.settings_back_button.draw(screen)
         if self.backpack_overlay_visible:
