@@ -269,8 +269,8 @@ class BattleScene(Scene):
             screen.blit(opt2, (80, 310))
 
         elif self.battle_over and self.win:
-            mes = f"Your {self.player_name} recovered to *{self.player_hp}* HP"
-            mes2 = f"and advanced to level *{self.player_level}*. "
+            mes = f"Your {self.player_name} recovered to * {self.player_hp} * HP"
+            mes2 = f"and advanced to level * {self.player_level} *. "
             wintext1 = self.fontwin.render(mes, True, (249, 248, 230))
             wintext2 = self.fontwin.render(mes2, True, (249, 248, 230))
             rect1 = wintext1.get_rect(center=(GameSettings.SCREEN_WIDTH // 2, 350))

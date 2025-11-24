@@ -105,40 +105,47 @@ class BushScene(Scene):
         self.background.draw(screen)
 
         title = self.titlefont.render("B u s h  E n c o u n t e r", True, (255, 255, 255))
-
         screen.blit(
             title,
             (GameSettings.SCREEN_WIDTH // 2 - title.get_width() // 2, 130),
         )
         
         if self.state == "result":
+            if self.caught:
+                # ✅ 抓到怪物時，顯示三段式訊息
+                surf_left  = self.font1.render(self.message_left, True,(0,0,0))
+                surf_mid   = self.font2.render(self.message_mid, True, (155, 0, 0))
+                surf_right = self.font1.render(self.message_right, True, (0,0,0))
 
-            surf_left  = self.font1.render(self.message_left, True,(0,0,0))
-            surf_mid   = self.font2.render(self.message_mid, True, (155, 0, 0))
-            surf_right = self.font1.render(self.message_right, True, (0,0,0))
+                x = 165
+                y = GameSettings.SCREEN_HEIGHT - 130
 
-            x = 165
-            y = GameSettings.SCREEN_HEIGHT - 130
+                screen.blit(surf_left, (x, y))
+                x += surf_left.get_width()
 
-            screen.blit(surf_left, (x, y))
-            x += surf_left.get_width()
+                screen.blit(surf_mid, (x, y))
+                x += surf_mid.get_width() + 10
 
-            screen.blit(surf_mid, (x, y))
-            x += surf_mid.get_width() + 10
-
-            screen.blit(surf_right, (x, y))
+                screen.blit(surf_right, (x, y))
+            else:
+                # ✅ 沒抓到（也就是按 R 逃跑），顯示 self.message
+                msg = self.font1.render(self.message, True, (0, 0, 0))
+                msg_rect = msg.get_rect(center=(GameSettings.SCREEN_WIDTH // 2,
+                                                GameSettings.SCREEN_HEIGHT // 2))
+                screen.blit(msg, msg_rect)
         else:
+            # ✅ 選擇階段（Press C to catch, R to run.）
             msg = self.font.render(self.message, True, (0, 0, 0))
             msg_rect = msg.get_rect(center=(GameSettings.SCREEN_WIDTH//2, 280))
             screen.blit(msg, msg_rect)
         
+        # 動畫只在 caught == True 時做
         if self.state == "result" and self.caught and self.base_icon is not None:
             t = self.anim_time
 
-            # 旋轉 + 放大縮小
             if t < self.ANIM_DURATION:
-                angle = t * 350                     # 旋轉速度
-                scale = 1 + math.sin(t * 6) * 0.3    # 1 ~ 1.3 之間跳動
+                angle = t * 350
+                scale = 1 + math.sin(t * 6) * 0.3
                 anim_icon = pg.transform.rotozoom(self.base_icon, angle, scale)
             else:
                 self.base_icon = pg.transform.scale(self.base_icon, (300, 300))

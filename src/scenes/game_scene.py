@@ -247,10 +247,10 @@ class GameScene(Scene):
         self.reset_button = Button(
             "ingame_ui/options7.png",
             "ingame_ui/options7.png",
-            reset_x,
-            btn_y,
-            btn_w,
-            btn_h,
+            reset_x + 20,
+            btn_y + 20,
+            40,
+            40,
             on_click=self._open_reset_popup,
         )
         # Reset popup buttons
@@ -261,14 +261,14 @@ class GameScene(Scene):
         self.yes_button = Button(
             "UI/raw/UI_Flat_ButtonCheck01a.png",
             "UI/raw/UI_Flat_ButtonCheck01a.png",
-            yes_x, p_y, 90, 50,
+            yes_x+ 40, p_y, 50, 50,
             on_click=self._confirm_reset
         )
 
         self.no_button = Button(
             "UI/raw/UI_Flat_ButtonCross01a.png",
             "UI/raw/UI_Flat_ButtonCross01a.png",
-            no_x, p_y, 90, 50,
+            no_x, p_y, 50, 50,
             on_click=self._cancel_reset
         )
 
