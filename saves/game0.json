@@ -9,11 +9,11 @@
       ],
       "teleport": [
         { "x": 24, "y": 23, "destination": "gym.tmx" },
-        {"x": 16, "y": 28, "destination": "home.tmx"}
+        { "x": 16, "y": 28, "destination": "room.tmx" }
       ],
       "player": {
-        "x": 24,
-        "y": 24
+        "x": 16,
+        "y": 30
       }
     },
     {
@@ -31,26 +31,28 @@
       }
     },
     {
-      "path": "home.tmx",
-      "teleport": [
-        { "x": 13, "y": 19, "destination": "map.tmx" },
-        { "x": 14, "y": 19, "destination": "map.tmx" },
-        { "x": 15, "y": 19, "destination": "map.tmx" },
-        { "x": 16, "y": 19, "destination": "map.tmx" }
-      ],
-      "roaming_mobs": [],
+      "path": "room.tmx",
       "enemy_trainers": [],
+      "teleport": [
+        { "x": 18, "y": 28, "destination": "map.tmx" },
+        { "x": 19, "y": 28, "destination": "map.tmx" },
+        { "x": 20, "y": 28, "destination": "map.tmx" },
+        { "x": 21, "y": 28, "destination": "map.tmx" }
+      ],
       "player": {
-        "x": 14,
-        "y": 17
+        "x": 19,
+        "y": 27
       }
     }
   ],
+
   "current_map": "map.tmx",
+
   "player": {
     "x": 16,
     "y": 30
   },
+
   "bag": {
     "monsters": [
       { "name": "Pikachu",   "hp": 85,  "max_hp": 100, "level": 25, "sprite_path": "menu_sprites/menusprite1.png" },
@@ -61,9 +63,9 @@
       { "name": "Dragonite", "hp": 180, "max_hp": 220, "level": 40, "sprite_path": "menu_sprites/menusprite6.png" }
     ],
     "items": [
-      { "name": "Potion",      "count": 5,  "sprite_path": "ingame_ui/potion.png" },
-      { "name": "Coins",       "count": 3,  "sprite_path": "ingame_ui/coin.png" },
-      { "name": "Pokeball",    "count": 10, "sprite_path": "ingame_ui/ball.png" }
+      { "name": "Potion",   "count": 5,  "sprite_path": "ingame_ui/potion.png" },
+      { "name": "Coins",    "count": 3,  "sprite_path": "ingame_ui/coin.png" },
+      { "name": "Pokeball", "count": 10, "sprite_path": "ingame_ui/ball.png" }
     ]
   }
 }
