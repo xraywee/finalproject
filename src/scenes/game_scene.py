@@ -271,6 +271,38 @@ class GameScene(Scene):
             no_x, p_y, 50, 50,
             on_click=self._cancel_reset
         )
+                # ------ Minimap Setup ------
+        full_map_surface = self.game_manager.current_map._surface
+        map_w = full_map_surface.get_width()
+        map_h = full_map_surface.get_height()
+
+        # 目標 minimap 大小（固定框框大小）
+        self.MINIMAP_WIDTH = 200
+        self.MINIMAP_HEIGHT = 200
+
+        # 計算保持比例的縮放倍率
+        scale_w = self.MINIMAP_WIDTH / map_w
+        scale_h = self.MINIMAP_HEIGHT / map_h
+        self.minimap_scale = min(scale_w, scale_h)  # ⭐ 存成屬性
+
+        # 計算縮放後尺寸
+        w = int(map_w * self.minimap_scale)
+        h = int(map_h * self.minimap_scale)
+
+        # 渲染 minimap
+        self.minimap_surface = pg.transform.scale(full_map_surface, (w, h))
+
+        # 放在固定位置 (例如左上角)
+        self.minimap_rect = self.minimap_surface.get_rect(topleft=(20, 20))
+
+        # （可選）背景框
+        self.minimap_bg = pg.Surface((self.MINIMAP_WIDTH, self.MINIMAP_HEIGHT))
+        self.minimap_bg.fill((30, 30, 30))  # 深灰背景
+
+
+
+
+
 
 
     @override
@@ -524,6 +556,21 @@ class GameScene(Scene):
 
     def _close_backpack_overlay(self):
         self.backpack_overlay_visible = False
+    def _update_minimap(self):
+        full_map_surface = self.game_manager.current_map._surface
+        map_w = full_map_surface.get_width()
+        map_h = full_map_surface.get_height()
+
+        # 根據固定框大小重新算 scale
+        scale_w = self.MINIMAP_WIDTH / map_w
+        scale_h = self.MINIMAP_HEIGHT / map_h
+        self.minimap_scale = min(scale_w, scale_h)
+
+        w = int(map_w * self.minimap_scale)
+        h = int(map_h * self.minimap_scale)
+
+        self.minimap_surface = pg.transform.scale(full_map_surface, (w, h))
+        self.minimap_rect = self.minimap_surface.get_rect(topleft=(20, 20))
 
     @override
     def update(self, dt: float):
@@ -561,6 +608,16 @@ class GameScene(Scene):
         # 更新右上角按鈕
         self.settings_button.update(dt)
         self.bag_button.update(dt)
+
+        old_map = self.game_manager.current_map
+
+        self.game_manager.try_switch_map()
+
+        # 如果地圖換了 → 更新 minimap
+        if old_map is not self.game_manager.current_map:
+            self._update_minimap()
+
+
 
     @override
     def draw(self, screen: pg.Surface):
@@ -662,5 +719,31 @@ class GameScene(Scene):
         if self.backpack_overlay_visible:
             self._draw_backpack_overlay(screen)
             self.backpack_back_button.draw(screen)
+        # ----------- Minimap -----------
+        # 1. 畫 minimap 本體
+        screen.blit(self.minimap_surface, self.minimap_rect)
+
+        # 2. 計算玩家小點位置
+        player = self.game_manager.player
+        mx = int(player.position.x * self.minimap_scale)
+        my = int(player.position.y * self.minimap_scale)
+
+        # 小點（玩家）
+        pg.draw.circle(
+            screen,
+            (255, 80, 80),          # 紅色
+            (self.minimap_rect.left + mx,
+            self.minimap_rect.top + my),
+            3                       # 半徑
+        )
+
+        # 3. 可選：畫框線
+        pg.draw.rect(
+            screen,
+            (255, 255, 255),
+            self.minimap_rect,
+            2   # 線寬
+        )
+
 
     
