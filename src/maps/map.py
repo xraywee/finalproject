@@ -31,6 +31,9 @@ class Map:
         self._collision_map = self._create_collision_map()
         # Bush layer
         self._bush_rects = self._create_bush_rects()
+        # Bed layer
+        self._bed_rects = self._create_bed_rects()
+
 
     def _create_bush_rects(self) -> list[pg.Rect]:
         """從 tmx 裡找名字包含 'bush' 的 layer（PokemonBush），做成 rect 陣列"""
@@ -50,6 +53,34 @@ class Map:
     def get_bush_rects(self) -> list[pg.Rect]:
         """給外面（GameScene）拿草叢 hitbox 用"""
         return self._bush_rects
+
+    def _create_bed_rects(self) -> list[pg.Rect]:
+        """
+        從 tmx 裡抓「名字剛好叫 bed」的 tile layer，
+        把有貼圖的格子轉成 rect。
+        """
+        rects: list[pg.Rect] = []
+
+        for layer in self.tmxdata.visible_layers:
+            # 只吃 TileLayer，名字要剛好是 "bed"
+            if isinstance(layer, pytmx.TiledTileLayer) and layer.name.lower() == "bed":
+                for x, y, gid in layer:
+                    if gid != 0:
+                        rects.append(pg.Rect(
+                            x * GameSettings.TILE_SIZE,
+                            y * GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                        ))
+
+        # 你想看的話可以暫時開這行：
+        print(f"[DEBUG] bed rects ({self.path_name}) =", [(r.x//GameSettings.TILE_SIZE, r.y//GameSettings.TILE_SIZE) for r in rects])
+        return rects
+
+    def get_bed_rects(self) -> list[pg.Rect]:
+        """直接回傳初始化時做好的床格子 rects"""
+        return self._bed_rects
+
 
     def update(self, dt: float):
         return

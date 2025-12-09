@@ -18,6 +18,11 @@ class Bag:
     def draw(self, screen: pg.Surface):
         pass
 
+    def heal_all_monsters(self) -> None:
+        """把所有怪的 HP 回滿"""
+        for m in self._monsters_data:
+            m["hp"] = m["max_hp"]
+
     def to_dict(self) -> dict[str, object]:
         return {
             "monsters": list(self._monsters_data),
