@@ -17,19 +17,24 @@ class Player(Entity):
     def __init__(self, x: float, y: float, game_manager: GameManager) -> None:
         super().__init__(x, y, game_manager)
 
-        # ✅ 根據 SettingScene 選到的角色 sprite 替換預設 ow1
+        # 一開始照設定選一次
+        self.apply_selected_sprite()
+    def apply_selected_sprite(self) -> None:
+        """重新依照 GameSettings 的角色外觀，更新自己的動畫 sprite。"""
         sprite_path = getattr(
             GameSettings,
             "SELECTED_CHAR_SPRITE",
-            "character/ow1.png",  # 沒設定時就用原本的 ow1
+            "character/ow1.png",
         )
 
+        # 重新建立 Animation
         self.animation = Animation(
             sprite_path,
             ["down", "left", "right", "up"],
             4,
             (GameSettings.TILE_SIZE, GameSettings.TILE_SIZE),
         )
+        # 保持在原本位置
         self.animation.update_pos(self.position)
 
     @override

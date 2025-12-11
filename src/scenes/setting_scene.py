@@ -104,7 +104,7 @@ class settingScene(Scene):
             self.bgm_index = 0
             GameSettings.SELECTED_BGM = BGM_OPTIONS[self.bgm_index]
 
-        bgm_y = GameSettings.SCREEN_HEIGHT * 1 // 3 + 30
+        bgm_y = GameSettings.SCREEN_HEIGHT * 1 // 3 + 40
 
         self.bgm_prev_button = Button(
             "UI/previous_track.png",
@@ -298,7 +298,7 @@ class settingScene(Scene):
         )
         screen.blit(
             bgm_current,
-            (GameSettings.SCREEN_WIDTH // 2 - bgm_current.get_width() // 2, bgm_y),
+            (GameSettings.SCREEN_WIDTH // 2 - bgm_current.get_width() // 2, bgm_y - 10),
         )
 
         self.bgm_prev_button.draw(screen)
@@ -318,7 +318,7 @@ class settingScene(Scene):
             col = self.char_anim_frames[self.char_anim_index]
             row = self.char_anim_row
             src_rect = pg.Rect(
-                col * self.char_frame_w,
+                col * self.char_frame_w, 
                 row * self.char_frame_h,
                 self.char_frame_w,
                 self.char_frame_h,
@@ -326,9 +326,9 @@ class settingScene(Scene):
             frame_surf = self.char_sheet.subsurface(src_rect)
 
             # 放大兩倍比較好看
-            scale_w = self.char_frame_w * 2
-            scale_h = self.char_frame_h * 2
-            frame_surf = pg.transform.scale(frame_surf, (scale_w, scale_h))
+            scale_w = self.char_frame_w * 3
+            scale_h = self.char_frame_h * 3
+            frame_surf = pg.transform.scale(frame_surf, (scale_w + 20, scale_h + 20))
 
             screen.blit(frame_surf, self.char_preview_pos)
 

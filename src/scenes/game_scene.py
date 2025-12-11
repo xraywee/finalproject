@@ -218,12 +218,16 @@ class GameScene(Scene):
         if selected_bgm:
             sound_manager.play_bgm(selected_bgm)
         else:
-            default_bgm = "RBY 103 Pallet Town.ogg"
+            default_bgm = "A Gentleman's Guide to Old-Fashioned Dating.ogg"
             GameSettings.SELECTED_BGM = default_bgm
             sound_manager.play_bgm(default_bgm)
 
         if self.online_manager:
             self.online_manager.enter()
+                # ✅ 每次進入 GameScene，都依照設定套用最新的角色外觀
+        if self.game_manager.player:
+            self.game_manager.player.apply_selected_sprite()
+
 
     @override
     def exit(self) -> None:
@@ -461,51 +465,49 @@ class GameScene(Scene):
     # 敵人：隨機位置 + 10 分鐘 respawn
     # ------------------------------------------------------------------
     def _find_random_enemy_spawn_position(self) -> Position | None:
-        """
-        在目前地圖上找一個可以放敵人的位置：
-        - 不碰撞地圖
-        - 不跟玩家重疊
-        - 不跟其他敵人重疊
-        """
         tile = GameSettings.TILE_SIZE
-        surface = self.game_manager.current_map._surface
-        max_x = surface.get_width() - tile
-        max_y = surface.get_height() - tile
+        cur_map = self.game_manager.current_map
 
-        for _ in range(200):
-            x = random.randint(0, max_x)
-            y = random.randint(0, max_y)
-            rect = pg.Rect(x, y, tile, tile)
+        # ✅ 優先使用 battlefield 區域
+        battlefield_rects = getattr(cur_map, "get_battlefield_rects", lambda: [])()
+        if battlefield_rects:
+            for _ in range(200):
+                area = random.choice(battlefield_rects)
+                x = random.randint(area.left, area.right - tile)
+                y = random.randint(area.top, area.bottom - tile)
+                rect = pg.Rect(x, y, tile, tile)
 
-            # 地圖 / NPC / 其他訓練家 碰撞
-            if self.game_manager.check_collision(rect):
-                continue
+                if self.game_manager.check_collision(rect):
+                    continue
+                if self.game_manager.player and rect.colliderect(
+                    self.game_manager.player.animation.rect
+                ):
+                    continue
 
-            # 不要一出生就黏在玩家身上
-            if self.game_manager.player and rect.colliderect(
-                self.game_manager.player.animation.rect
-            ):
-                continue
+                overlap = False
+                for e in self.game_manager.current_enemy_trainers:
+                    if rect.colliderect(e.animation.rect):
+                        overlap = True
+                        break
+                if overlap:
+                    continue
 
-            # 不和其他敵人重疊
-            overlap = False
-            for e in self.game_manager.current_enemy_trainers:
-                if rect.colliderect(e.animation.rect):
-                    overlap = True
-                    break
-            if overlap:
-                continue
+                return Position(x, y)
 
-            return Position(x, y)
+            # 找不到就放棄
+            return None
 
+        # 🔁 如果沒有 battlefield layer，可以選擇：
+        # - return None → 在這張地圖完全不生敵人
+        # - 或維持原本「整張地圖亂挑」的行為
+        # 你只想讓 map.tmx 有敵人，而 map.tmx 之後會加 battlefield layer，
+        # 所以這裡直接 return None 就好：
         return None
 
+
     def _init_enemy_trainers_for_current_map(self) -> None:
-        """
-        初始化目前這張地圖的敵人：
-        - 若有存在的 enemy_trainers，就重新分配位置
-        - 若數量不足 ENEMY_TARGET_COUNT，就補到指定數量
-        """
+        if self.game_manager.current_map.path_name != "map.tmx":
+            return
         trainers = self.game_manager.current_enemy_trainers
 
         # 如果沒有任何訓練家，先創一些
@@ -528,11 +530,8 @@ class GameScene(Scene):
             enemy.last_spawn_time = now
 
     def _update_enemy_respawn(self) -> None:
-        """
-        每幀檢查：
-        - 被打敗超過 10 分鐘 → 在新位置 respawn
-        - 沒被打卻站同一個位置超過 10 分鐘 → 換一個位置
-        """
+        if self.game_manager.current_map.path_name != "map.tmx":
+            return
         trainers = self.game_manager.current_enemy_trainers
         now = time.time()
 

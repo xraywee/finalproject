@@ -76,6 +76,26 @@ class GameManager:
         if target not in self.maps:
             Logger.warning(f"Map '{target}' not loaded; cannot switch.")
             return
+
+        if self.player and target == "map.tmx":
+            source_key = self.current_map_key        
+            overworld = self.maps[target]         
+            spawn_pos = None
+
+            for tel in getattr(overworld, "teleporters", []):
+                try:
+                    if tel.destination == source_key:
+                        spawn_pos = Position(
+                            tel.pos.x,
+                            tel.pos.y + GameSettings.TILE_SIZE  
+                        )
+                        break
+                except AttributeError:
+                    continue
+
+            if spawn_pos is not None:
+                overworld.spawn = spawn_pos
+
         self.next_map = target
         self.should_change_scene = True
 

@@ -33,6 +33,7 @@ class Map:
         self._bush_rects = self._create_bush_rects()
         # Bed layer
         self._bed_rects = self._create_bed_rects()
+        self._battlefield_rects = self._create_battlefield_rects()
 
 
     def _create_bush_rects(self) -> list[pg.Rect]:
@@ -81,6 +82,27 @@ class Map:
         """直接回傳初始化時做好的床格子 rects"""
         return self._bed_rects
 
+    def _create_battlefield_rects(self) -> list[pg.Rect]:
+        """
+        從 tmx 裡抓「名字包含 battlefield 的 tile layer」作為敵人可重生區域。
+        例：layer 名稱叫 "battlefield" 或 "BattleField" 都可以。
+        """
+        rects: list[pg.Rect] = []
+
+        for layer in self.tmxdata.visible_layers:
+            if isinstance(layer, pytmx.TiledTileLayer) and "battlefield" in layer.name.lower():
+                for x, y, gid in layer:
+                    if gid != 0:
+                        rects.append(pg.Rect(
+                            x * GameSettings.TILE_SIZE,
+                            y * GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                        ))
+        return rects
+
+    def get_battlefield_rects(self) -> list[pg.Rect]:
+        return self._battlefield_rects
 
     def update(self, dt: float):
         return

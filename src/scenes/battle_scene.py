@@ -1,17 +1,29 @@
+from __future__ import annotations
+
 import time
 import pygame as pg
 import json
 import random
+from typing import override
 
 from src.scenes.scene import Scene
 from src.core.services import scene_manager, input_manager
 from src.utils import GameSettings
-from typing import override
 
 
 class BattleScene(Scene):
+    """
+    流程：
+    1. state = "select"   → 選出戰寵物
+    2. state = "prepare"  → 藥水畫面（可喝或跳過）
+    3. state = "battle"   → 回合制戰鬥，每個動作都要 SPACE 才繼續
+    4. state = "done"     → 結果畫面，SPACE 或 5 秒自動回 GameScene
+    """
+
     def __init__(self) -> None:
         super().__init__()
+
+        # 字體
         self.font = pg.font.Font("assets/fonts/Minecraft.ttf", 32)
         self.font1 = pg.font.Font("assets/fonts/Minecraft.ttf", 40)
         self.fontwin = pg.font.Font("assets/fonts/Minecraft.ttf", 45)
@@ -19,35 +31,57 @@ class BattleScene(Scene):
 
         self.game_scene = None
 
-        # 玩家隊伍 & 選擇相關
+        # 玩家隊伍 & 選擇
         self.player_team: list[dict] = []
         self.selected_index: int = 0
+        self.current_mon: dict | None = None
 
+        # 玩家方
         self.player_name = ""
-        self.player_level = 1
+        self.player_level = 1       # 當成大等級 / 進化階段
         self.player_max_hp = 1
-        self.player_hp = self.player_max_hp
+        self.player_hp = 1
+        self.player_element = "neutral"
 
+        # 敵人方
         self.enemy_name = ""
         self.enemy_level = 1
         self.enemy_max_hp = 1
-        self.enemy_hp = self.enemy_max_hp
+        self.enemy_hp = 1
+        self.enemy_element = "neutral"
 
-        # 狀態： "select" 選怪、"battle" 戰鬥、"done" 結束
+        # 狀態
+        # "select" / "prepare" / "battle" / "done"
         self.state = "select"
         self.player_turn = True
         self.enemy_has_acted = False
         self.battle_over = False
-        self.message = "A wild enemy appears!"
         self.win = False
 
-        # 打字效果訊息
+        # 藥水系統
+        self.potions: list[dict] = []
+        self.selected_potion_index: int = 0
+
+        # chatbox & 打字
         self.message_log: list[str] = []
         self.full_message: str = ""
         self.visible_char_count: int = 0
-        self.typing_speed: float = 10.0
+        self.typing_speed: float = 25.0
         self.typing_timer: float = 0.0
 
+        # 是否在等待 SPACE 來看完這一則訊息
+        # 👉 只會在 state == "battle" 時使用
+        self.await_space: bool = False
+
+        # 結束延遲
+        self.end_timer: float = 0.0
+        self.auto_end_delay: float = 5.0
+
+        # ⭐ 新增: 選擇畫面的輸入冷卻 (解決導航條亂跳)
+        self.input_cooldown: float = 0.0
+        self.INPUT_DELAY_SEC: float = 0.15 
+
+        # chatbox 的位置
         self.message_window_rect = pg.Rect(
             60,
             380,
@@ -55,29 +89,132 @@ class BattleScene(Scene):
             200
         )
 
-    # 戰鬥訊息 helper
+        # 之後要放圖片的預留欄位
+        self.player_sprite: pg.Surface | None = None
+        self.enemy_sprite: pg.Surface | None = None
+
+    # ------------------------------------------------------------
+    # 進化 / 元素 / 傷害計算 (略)
+    # ------------------------------------------------------------
+    # ... (_stage_from_level ~ _compute_damage 保持不變) ...
+
+    def _stage_from_level(self, level: int) -> int:
+        return max(1, min(3, int(level)))
+
+    def _get_element(self, mon: dict | None, fallback: str = "neutral") -> str:
+        if not mon:
+            return fallback
+        return mon.get("element", fallback)
+
+    def _crit_rate(self, level: int, element: str) -> float:
+        stage = self._stage_from_level(level)
+        base = 0.10 + 0.05 * (stage - 1)  # 10%、15%、20%
+        if element == "ice":
+            base += 0.15                     # 冰系加暴擊率
+        return min(base, 0.8)
+
+    def _attack_power(self, level: int, element: str) -> float:
+        stage = self._stage_from_level(level)
+        base = 2.0 * level
+        base *= [1.0, 1.3, 1.6][stage - 1]
+        if element == "water":
+            base *= 1.2                      # 水系攻擊加成
+        return base
+
+    def _defense_power(self, level: int, element: str) -> float:
+        stage = self._stage_from_level(level)
+        base = 1.0 * level
+        base *= [1.0, 1.3, 1.6][stage - 1]
+        if element == "fire":
+            base *= 1.2                      # 火系防禦加成
+        return base
+
+    def _element_multiplier(self, atk_elem: str, def_elem: str) -> float:
+        # 冰 → 水 → 火 → 冰，順時針克制
+        if atk_elem == "ice" and def_elem == "water":
+            return 1.2
+        if atk_elem == "water" and def_elem == "fire":
+            return 1.2
+        if atk_elem == "fire" and def_elem == "ice":
+            return 1.2
+        # 被克
+        if atk_elem == "water" and def_elem == "ice":
+            return 0.8
+        if atk_elem == "fire" and def_elem == "water":
+            return 0.8
+        if atk_elem == "ice" and def_elem == "fire":
+            return 0.8
+        return 1.0
+
+    def _compute_damage(
+        self,
+        atk_level: int,
+        atk_element: str,
+        def_level: int,
+        def_element: str,
+    ) -> tuple[int, bool, float]:
+        atk = self._attack_power(atk_level, atk_element)
+        defense = self._defense_power(def_level, def_element)
+        base = max(1, int(atk - defense * 0.5))
+
+        elem_mul = self._element_multiplier(atk_element, def_element)
+        dmg = max(1, int(base * elem_mul))
+
+        crit_rate = self._crit_rate(atk_level, atk_element)
+        is_crit = (random.random() < crit_rate)
+        if is_crit:
+            dmg = int(dmg * 1.5)
+
+        return max(1, dmg), is_crit, elem_mul
+
+    # ------------------------------------------------------------
+    # chatbox / 訊息 (略)
+    # ------------------------------------------------------------
+    # ... (_reset_message_typing ~ _add_battle_message 保持不變) ...
+
     def _reset_message_typing(self) -> None:
         self.full_message = ""
         self.visible_char_count = 0
         self.typing_timer = 0.0
 
     def _add_battle_message(self, text: str) -> None:
+        """
+        新增一則訊息：
+        - select / prepare 狀態：直接顯示完整，不鎖 SPACE
+        - battle 狀態：啟動打字效果 + 用 SPACE 推進
+        """
         self.message_log.append(text)
-        self.full_message = text
-        self.visible_char_count = 0
         self.typing_timer = 0.0
 
+        if self.state == "battle":
+            self.full_message = text
+            self.visible_char_count = 0
+            self.await_space = True
+        else:
+            # 在選角、藥水畫面就直接顯示完整文字
+            self.full_message = text
+            self.visible_char_count = len(text)
+            self.await_space = False
+
+    # ------------------------------------------------------------
+    # Scene lifecycle
+    # ------------------------------------------------------------
     @override
     def enter(self) -> None:
-        # 取得 GameScene / player team
         from src.scenes.game_scene import GameScene
         self.game_scene: GameScene = scene_manager._scenes["game"]
+
         self.player_team = self.game_scene.game_manager.bag._monsters_data
 
-        self.win = False
+        self.state = "select"
+        self.selected_index = 0
         self.battle_over = False
+        self.win = False
         self.player_turn = True
         self.enemy_has_acted = False
+        self.await_space = False
+        self.end_timer = 0.0
+        self.input_cooldown = 0.0 # ⭐ 進入場景時重置冷卻
 
         self.message_log = []
         self._reset_message_typing()
@@ -85,10 +222,15 @@ class BattleScene(Scene):
         if not self.player_team:
             self.state = "done"
             self.battle_over = True
-            self.message = "You have NO monsters... Press SPACE to go back."
+            self._add_battle_message("You have NO monsters...")
             return
 
-        # 從 backup.json 抽一隻敵人
+        self._setup_enemy()
+        self._setup_potions()
+
+    # ... (_setup_enemy ~ _end_battle 保持不變) ...
+
+    def _setup_enemy(self) -> None:
         with open("saves/backup.json", "r", encoding="utf-8") as f:
             data = json.load(f)
         wild_pool = data["bag"]["monsters"]
@@ -98,10 +240,29 @@ class BattleScene(Scene):
         self.enemy_level = enemy["level"]
         self.enemy_max_hp = enemy["max_hp"]
         self.enemy_hp = random.randint(1, self.enemy_max_hp)
+        self.enemy_element = self._get_element(enemy, "neutral")
 
-        self.selected_index = 0
-        self.state = "select"
-        self.message = ""
+        # TODO 之後在這裡載敵人圖片
+        # path = enemy.get("sprite_path")
+        # if path:
+        #     self.enemy_sprite = pg.image.load(path).convert_alpha()
+
+    def _setup_potions(self) -> None:
+        self.potions = []
+        bag = self.game_scene.game_manager.bag
+
+        if hasattr(bag, "potions"):
+            self.potions = bag.potions
+        elif hasattr(bag, "get_potions"):
+            self.potions = bag.get_potions()  # type: ignore
+        else:
+            # 預設假資料
+            self.potions = [
+                {"id": "potion_s", "name": "Small Potion", "heal": 10, "count": 3},
+                {"id": "potion_m", "name": "Medium Potion", "heal": 25, "count": 1},
+            ]
+
+        self.selected_potion_index = 0
 
     def _choose_monster(self) -> None:
         self.current_mon = self.player_team[self.selected_index]
@@ -109,25 +270,173 @@ class BattleScene(Scene):
         self.player_name = self.current_mon["name"]
         self.player_level = self.current_mon["level"]
         self.player_max_hp = self.current_mon["max_hp"]
-
         self.player_hp = self.current_mon["hp"]
+        self.player_element = self._get_element(self.current_mon, "neutral")
 
+        # TODO: 在這裡載玩家圖片
+        # path = self.current_mon.get("sprite_path")
+        # if path:
+        #     self.player_sprite = pg.image.load(path).convert_alpha()
+
+        self.state = "prepare"
+        self.input_cooldown = 0.0 # ⭐ 進入新狀態時重置冷卻
+        self._add_battle_message(f"You chose {self.player_name}.")
+
+    def _start_battle(self) -> None:
         self.state = "battle"
         self.player_turn = True
         self.enemy_has_acted = False
-
-        self.message_log = []
+        self.battle_over = False
+        self.input_cooldown = 0.0 # ⭐ 進入新狀態時重置冷卻
         self._reset_message_typing()
-        self._add_battle_message(f"You sent out {self.player_name}!")
+        self._add_battle_message(f"A wild {self.enemy_name} appears!")
+
+    def _use_selected_potion(self) -> None:
+        if not self.potions:
+            return
+
+        potion = self.potions[self.selected_potion_index]
+        if potion.get("count", 0) <= 0:
+            self._add_battle_message("No potion left.")
+            return
+
+        if self.player_hp >= self.player_max_hp:
+            self._add_battle_message("HP is already full.")
+            return
+
+        heal = potion.get("heal", 0)
+        old_hp = self.player_hp
+        self.player_hp = min(self.player_max_hp, self.player_hp + heal)
+        recovered = self.player_hp - old_hp
+
+        if self.current_mon:
+            self.current_mon["hp"] = self.player_hp
+
+        potion["count"] = potion.get("count", 0) - 1
+        self._add_battle_message(
+            f"You used {potion.get('name','Potion')}! HP +{recovered}."
+        )
+
+    def _player_attack(self) -> None:
+        dmg, is_crit, elem_mul = self._compute_damage(
+            self.player_level,
+            self.player_element,
+            self.enemy_level,
+            self.enemy_element,
+        )
+        self.enemy_hp -= dmg
+        if self.enemy_hp <= 0:
+            self.enemy_hp = 0
+            self.battle_over = True
+            self._enter_win_message(dmg, is_crit, elem_mul)
+        else:
+            msg = f"You attacked! {self.enemy_name} -{dmg} HP."
+            if is_crit:
+                msg += " CRITICAL!"
+            if elem_mul > 1.0:
+                msg += " It's super effective!"
+            elif elem_mul < 1.0:
+                msg += " It's not very effective..."
+            self._add_battle_message(msg)
+            # 等 SPACE 之後 → 敵人行動
+            self.player_turn = False
+            self.enemy_has_acted = False
+
+    def _enemy_attack(self) -> None:
+        if self.battle_over:
+            return
+
+        dmg, is_crit, elem_mul = self._compute_damage(
+            self.enemy_level,
+            self.enemy_element,
+            self.player_level,
+            self.player_element,
+        )
+        self.player_hp -= dmg
+        if self.player_hp <= 0:
+            self.player_hp = 0
+            self.battle_over = True
+            self._enter_lose_message(dmg, is_crit, elem_mul)
+        else:
+            if self.current_mon:
+                self.current_mon["hp"] = self.player_hp
+
+            msg = f"{self.enemy_name} attacked! You -{dmg} HP."
+            if is_crit:
+                msg += " CRITICAL!"
+            if elem_mul > 1.0:
+                msg += " It's super effective!"
+            elif elem_mul < 1.0:
+                msg += " It's not very effective..."
+            self._add_battle_message(msg)
+
+            # 敵人攻擊完 → 下一次 SPACE 給回玩家回合
+            self.enemy_has_acted = True
+
+    def _enter_win_message(self, dmg: int, is_crit: bool, elem_mul: float) -> None:
+        self.state = "done"
+        self.win = True
+        self.end_timer = 0.0
+
+        self.player_level += self.enemy_level // 2
+        self.player_level = self._stage_from_level(self.player_level)
+
+        if self.enemy_level > self.player_level:
+            self.player_hp = min(self.player_max_hp, self.player_hp + self.enemy_level * 2)
+        else:
+            self.player_hp = min(self.player_max_hp, self.player_hp + self.enemy_level)
+
+        if self.current_mon:
+            self.current_mon["hp"] = self.player_hp
+            self.current_mon["level"] = self.player_level
+
+        msg = f"You defeated {self.enemy_name}! ({self.player_name} dealt {dmg} dmg"
+        if is_crit:
+            msg += ", CRIT"
+        if elem_mul > 1.0:
+            msg += ", super effective"
+        elif elem_mul < 1.0:
+            msg += ", not very effective"
+        msg += ")"
+
+        # 結果也進 chatbox，但不再鎖 SPACE，只由 done 狀態控制
+        self.full_message = msg
+        self.visible_char_count = len(msg)
+        self.message_log.append(msg)
+        self.await_space = False
+
+    def _enter_lose_message(self, dmg: int, is_crit: bool, elem_mul: float) -> None:
+        self.state = "done"
+        self.win = False
+        self.end_timer = 0.0
+
+        msg = f"You lost... {self.enemy_name} dealt {dmg} dmg."
+        if is_crit:
+            msg += " CRIT!"
+        if elem_mul > 1.0:
+            msg += " It was super effective."
+        elif elem_mul < 1.0:
+            msg += " It was not very effective."
+
+        self.full_message = msg
+        self.visible_char_count = len(msg)
+        self.message_log.append(msg)
+        self.await_space = False
+
+    def _enter_run_message(self) -> None:
+        self.state = "done"
+        self.win = False
+        self.battle_over = True
+        self.end_timer = 0.0
+
+        msg = "You ran away from battle."
+        self.full_message = msg
+        self.visible_char_count = len(msg)
+        self.message_log.append(msg)
+        self.await_space = False
 
     def _mark_enemy_result(self) -> None:
-        """
-        把這場戰鬥的結果寫回 GameManager：
-        - 如果贏了：current_enemy.defeated = True, defeated_time = now
-        - 不管結果如何，in_battle = False, current_enemy = None
-        """
         gm = self.game_scene.game_manager
-
         enemy = gm.current_enemy
         if self.win and enemy is not None:
             enemy.defeated = True
@@ -140,100 +449,138 @@ class BattleScene(Scene):
         self._mark_enemy_result()
         self.message_log.clear()
         self._reset_message_typing()
+
+        if self.game_scene and self.game_scene.game_manager.player:
+            player = self.game_scene.game_manager.player
+            if hasattr(player, "can_move"):
+                player.can_move = True
+
         scene_manager.change_scene("game")
 
+    # ------------------------------------------------------------
+    # update
+    # ------------------------------------------------------------
     @override
     def update(self, dt: float) -> None:
+        # ⭐ 新增: 更新輸入冷卻
+        if self.input_cooldown > 0:
+            self.input_cooldown -= dt
+
+        # 打字效果（只在 battle & await_space 時會一個字一個字顯示）
         if self.state == "battle" and self.full_message and self.visible_char_count < len(self.full_message):
             self.typing_timer += dt
             chars_to_show = int(self.typing_timer * self.typing_speed)
             if chars_to_show > self.visible_char_count:
                 self.visible_char_count = min(chars_to_show, len(self.full_message))
 
-        # ----------- 結束狀態 -----------    
+        # --------- DONE：SPACE 或 5 秒後離開 ---------
         if self.state == "done":
-            if input_manager.key_pressed(pg.K_SPACE):
+            self.end_timer += dt
+            if input_manager.key_pressed(pg.K_SPACE) or self.end_timer >= self.auto_end_delay:
                 self._end_battle()
             return
 
-        # ----------- 選怪狀態 -----------    
+        # --------- BATTLE 中：如果正在等待 SPACE，就不要處理任何其它按鍵 ---------
+        if self.state == "battle" and self.await_space:
+            if input_manager.key_pressed(pg.K_SPACE):
+                # 如果打字沒打完，先顯示完整
+                if self.visible_char_count < len(self.full_message):
+                    self.visible_char_count = len(self.full_message)
+                else:
+                    # 訊息看完 → 判斷接下來是什麼階段
+                    self.await_space = False
+                    self._reset_message_typing()
+
+                    if self.battle_over:
+                        # 已經在 done 狀態會由上面處理
+                        self.state = "done"
+                        self.end_timer = 0.0
+                    else:
+                        # 剛剛是玩家攻擊完 → 現在換敵人
+                        if not self.player_turn and not self.enemy_has_acted:
+                            self._enemy_attack()
+                        # 剛剛是敵人攻擊完 → 換回玩家回合
+                        elif not self.player_turn and self.enemy_has_acted:
+                            self.player_turn = True
+                            self.enemy_has_acted = False
+            return
+
+        # --------- SELECT：選出戰寵物 ---------
         if self.state == "select":
-            if input_manager.key_pressed(pg.K_UP):
-                self.selected_index = (self.selected_index - 1) % len(self.player_team)
-            if input_manager.key_pressed(pg.K_DOWN):
-                self.selected_index = (self.selected_index + 1) % len(self.player_team)
+            # ⭐ 修改: 檢查輸入冷卻
+            if self.input_cooldown <= 0:
+                moved = False
+                if input_manager.key_pressed(pg.K_UP):
+                    self.selected_index = (self.selected_index - 1) % len(self.player_team)
+                    moved = True
+                if input_manager.key_pressed(pg.K_DOWN):
+                    self.selected_index = (self.selected_index + 1) % len(self.player_team)
+                    moved = True
+                
+                if moved:
+                    self.input_cooldown = self.INPUT_DELAY_SEC # 重置冷卻
+                    
             if input_manager.key_pressed(pg.K_RETURN) or input_manager.key_pressed(pg.K_a):
                 self._choose_monster()
             return
 
-        # ----------- 戰鬥結束後（顯示結果） -----------    
-        if self.battle_over:
-            if input_manager.key_pressed(pg.K_SPACE):
-                self._end_battle()
+        # --------- PREPARE：藥水畫面 ---------
+        if self.state == "prepare":
+            # 如果沒有藥水（或全部用完）就直接進戰鬥
+            if not self.potions or all(p.get("count", 0) <= 0 for p in self.potions):
+                self._start_battle()
+                return
+
+            # ⭐ 修改: 檢查輸入冷卻
+            if self.input_cooldown <= 0:
+                moved = False
+                if input_manager.key_pressed(pg.K_UP):
+                    self.selected_potion_index = (self.selected_potion_index - 1) % len(self.potions)
+                    moved = True
+                if input_manager.key_pressed(pg.K_DOWN):
+                    self.selected_potion_index = (self.selected_potion_index + 1) % len(self.potions)
+                    moved = True
+                
+                if moved:
+                    self.input_cooldown = self.INPUT_DELAY_SEC # 重置冷卻
+
+            if input_manager.key_pressed(pg.K_RETURN) or input_manager.key_pressed(pg.K_a):
+                self._use_selected_potion()
+                return
+
+            # S / R 跳過
+            if input_manager.key_pressed(pg.K_s) or input_manager.key_pressed(pg.K_r):
+                self._start_battle()
+                return
+
             return
 
-        # ----------- 戰鬥狀態 -----------    
+        # --------- BATTLE：真正戰鬥 (保持不變) ---------
         if self.state == "battle":
-            # 玩家回合
+            if self.battle_over:
+                self.state = "done"
+                self.end_timer = 0.0
+                return
+
+            # 玩家回合（沒有 await_space，才能進到這裡）
             if self.player_turn:
-                # A：攻擊
                 if input_manager.key_pressed(pg.K_a):
-                    damage = 2 * self.player_level
-                    self.enemy_hp -= damage
-                    if self.enemy_hp <= 0:
-                        self.enemy_hp = 0
-                        self.battle_over = True
-                        self.state = "done"
-                        self.win = True
-                        if self.enemy_level > self.player_level:
-                            self.player_hp = min(
-                                self.player_hp + self.enemy_level * 2,
-                                self.player_max_hp
-                            )
-                        else:
-                            self.player_hp = min(
-                                self.player_hp + self.enemy_level,
-                                self.player_max_hp
-                            )
-                        self.player_level += self.enemy_level // 2
+                    self._player_attack()
+                    return
+                if input_manager.key_pressed(pg.K_r):
+                    self._enter_run_message()
+                    return
 
-                        self.message = f"{self.enemy_name} has been defeated!!! Press SPACE to continue."
-                    else:
-                        self._add_battle_message(f"You attacked! {self.enemy_name} -{damage} HP.")
-                        self.player_turn = False
-                        self.enemy_has_acted = False
+            return
 
-                # R：逃跑
-                elif input_manager.key_pressed(pg.K_r):
-                    self.message = "You ran away... Press SPACE to go back."
-                    self.battle_over = True
-                    self.state = "done"
-
-            # 敵人回合
-            else:
-                if not self.enemy_has_acted:
-                    damage = 1 * self.enemy_level
-                    self.player_hp -= damage
-                    self.current_mon["hp"] = self.player_hp
-                    if self.player_hp <= 0:
-                        self.player_hp = 0
-                        self.battle_over = True
-                        self.state = "done"
-                        self.win = False
-                        self.message = "You lost... Press SPACE to continue."
-                    else:
-                        self._add_battle_message(f"{self.enemy_name} attacked! You -{damage} HP. Press SPACE.")
-                    self.enemy_has_acted = True
-                else:
-                    if input_manager.key_pressed(pg.K_SPACE) and not self.battle_over:
-                        self.player_turn = True
-                        self.enemy_has_acted = False
-
+    # ------------------------------------------------------------
+    # draw (保持不變)
+    # ------------------------------------------------------------
     @override
     def draw(self, screen: pg.Surface) -> None:
         screen.fill((0, 0, 0))
 
-        # 選擇畫面
+        # --------- SELECT 畫面：選寵物 ---------
         if self.state == "select":
             title = self.fonttitle.render("Choose your monster", True, (255, 255, 255))
             screen.blit(
@@ -253,68 +600,101 @@ class BattleScene(Scene):
             hint = self.font.render("UP/DOWN to move, ENTER/A to choose", True, (180, 180, 180))
             screen.blit(hint, (80, start_y + len(self.player_team) * line_h + 30))
 
-            msg = self.font.render(self.message, True, (255, 255, 0))
-            screen.blit(msg, (80, 380))
+            self._draw_chatbox(screen)
             return
 
-        # ----------- 戰鬥 / 結果 畫面 -----------    
+        # --------- PREPARE 畫面：藥水 ---------
+        if self.state == "prepare":
+            title = self.fonttitle.render("Prepare", True, (255, 255, 255))
+            screen.blit(
+                title,
+                (GameSettings.SCREEN_WIDTH // 2 - title.get_width() // 2, 40),
+            )
+
+            p_text = self.font1.render(
+                f"{self.player_name} HP: {self.player_hp}/{self.player_max_hp} LV: {self.player_level}",
+                True,
+                (200, 255, 200),
+            )
+            screen.blit(p_text, (80, 120))
+
+            # TODO 玩家圖片
+            if self.player_sprite:
+                screen.blit(self.player_sprite, (80, 180))
+
+            start_y = 220
+            line_h = 40
+            header = self.font.render("Potions (A/ENTER=use, S=skip)", True, (220, 220, 220))
+            screen.blit(header, (80, start_y))
+
+            for i, p in enumerate(self.potions):
+                prefix = "> " if i == self.selected_potion_index else "  "
+                text = f"{prefix}{p.get('name','Potion')} x{p.get('count',0)} (+{p.get('heal',0)} HP)"
+                color = (255, 255, 0) if i == self.selected_potion_index else (220, 220, 220)
+                s = self.font.render(text, True, color)
+                screen.blit(s, (80, start_y + (i + 1) * line_h))
+
+            self._draw_chatbox(screen)
+            return
+
+        # --------- BATTLE / DONE 畫面 ---------
         title = self.fonttitle.render("BATTLE", True, (255, 255, 255))
         screen.blit(
             title,
             (GameSettings.SCREEN_WIDTH // 2 - title.get_width() // 2, 40),
         )
 
-        # 玩家 & 敵人 HP 顯示
+        # TODO 玩家 / 敵人圖片
+        if self.player_sprite:
+            screen.blit(self.player_sprite, (80, 220))
+        if self.enemy_sprite:
+            screen.blit(self.enemy_sprite, (GameSettings.SCREEN_WIDTH - 200, 100))
+
         p_text = self.font1.render(
-            f"{self.player_name} HP: {self.player_hp}/{self.player_max_hp} LV: {self.player_level}",
-            True,
-            (200, 255, 200),
+           f"{self.player_name} HP: {self.player_hp}/{self.player_max_hp} LV: {self.player_level}",
+           True,
+           (200, 255, 200),
         )
         e_text = self.font1.render(
-            f"{self.enemy_name} HP: {self.enemy_hp}/{self.enemy_max_hp} LV: {self.enemy_level}",
-            True,
-            (255, 200, 200),
+           f"{self.enemy_name} HP: {self.enemy_hp}/{self.enemy_max_hp} LV: {self.enemy_level}",
+           True,
+           (255, 200, 200),
         )
         screen.blit(p_text, (80, 140))
         screen.blit(e_text, (80, 190))
 
-        # 選項
-        if not self.battle_over:
+        if self.state == "battle" and not self.battle_over and self.player_turn and not self.await_space:
             opt1 = self.font.render("A - Attack", True, (220, 220, 220))
             opt2 = self.font.render("R - Run", True, (220, 220, 220))
             screen.blit(opt1, (80, 260))
             screen.blit(opt2, (80, 310))
 
-        elif self.battle_over and self.win:
-            mes = f"Your {self.player_name} recovered to * {self.player_hp} * HP"
-            mes2 = f"and advanced to level * {self.player_level} *."
-            wintext1 = self.fontwin.render(mes, True, (249, 248, 230))
-            wintext2 = self.fontwin.render(mes2, True, (249, 248, 230))
-            rect1 = wintext1.get_rect(center=(GameSettings.SCREEN_WIDTH // 2, 350))
-            rect2 = wintext2.get_rect(center=(GameSettings.SCREEN_WIDTH // 2, 400))
-            screen.blit(wintext1, rect1)
-            screen.blit(wintext2, rect2)
+        if self.state == "done":
+            if self.win:
+                wintext = self.fontwin.render("You win!", True, (249, 248, 230))
+                rect = wintext.get_rect(center=(GameSettings.SCREEN_WIDTH // 2, 330))
+                screen.blit(wintext, rect)
+            else:
+                losetext = self.fontwin.render("Battle ended", True, (249, 248, 230))
+                rect = losetext.get_rect(center=(GameSettings.SCREEN_WIDTH // 2, 330))
+                screen.blit(losetext, rect)
 
-        # ----------- 底部訊息 / 戰鬥視窗 -----------    
-        if self.state == "battle":
-            rect = self.message_window_rect
-            pg.draw.rect(screen, (53, 52, 51), rect)
-            pg.draw.rect(screen, (255, 255, 255), rect, 3)
+        self._draw_chatbox(screen)
 
-            start_y = rect.top + 20
-            line_h = 35
+    def _draw_chatbox(self, screen: pg.Surface) -> None:
+        rect = self.message_window_rect
+        pg.draw.rect(screen, (53, 52, 51), rect)
+        pg.draw.rect(screen, (255, 255, 255), rect, 3)
 
-            lines = self.message_log[:-1]
+        start_y = rect.top + 20
+        line_h = 35
 
-            if self.full_message:
-                visible_last = self.full_message[:self.visible_char_count]
-                if visible_last:
-                    lines = lines + [visible_last]
+        lines = self.message_log[:-1]
+        if self.full_message:
+            visible_last = self.full_message[:self.visible_char_count]
+            if visible_last:
+                lines = lines + [visible_last]
 
-            for i, txt in enumerate(lines[-5:]):
-                msg_surface = self.font.render(txt, True, (255, 255, 0))
-                screen.blit(msg_surface, (rect.left + 20, start_y + i * line_h))
-        else:
-            msg = self.font.render(self.message, True, (255, 255, 0))
-            rect_msg = msg.get_rect(center=(GameSettings.SCREEN_WIDTH // 2, 500))
-            screen.blit(msg, rect_msg)
+        for i, txt in enumerate(lines[-5:]):
+            msg_surface = self.font.render(txt, True, (255, 255, 0))
+            screen.blit(msg_surface, (rect.left + 20, start_y + i * line_h))

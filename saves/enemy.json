@@ -1,0 +1,12 @@
+{
+    "monsters": [
+        {
+            "name": "Pikachu",
+            "hp": 85,
+            "max_hp": 100,
+            "level": 25,
+            "sprite_path": "menu_sprites/menusprite1.png",
+            "element": "fire"
+        }
+    ]
+}
