@@ -1,15 +1,20 @@
 from __future__ import annotations
+import time
+import random
 import pygame as pg
 from typing import override
 
 from src.scenes.scene import Scene
 from src.core import GameManager, OnlineManager
 from src.utils import Logger, PositionCamera, GameSettings, Position
-from src.core.services import sound_manager, input_manager
+from src.core.services import sound_manager, input_manager, scene_manager
 from src.sprites import Sprite
 from src.interface.components import Button
 from src.entities.shop_npc import ShopNPC
-from src.core.managers.shop_manager import ShopManager  # ★ 注意：如果路徑不同就改這行
+from src.core.managers.shop_manager import ShopManager
+from src.entities.enemy_trainer import EnemyTrainer
+
+from src.scenes.gamesceneoverlays.settings_overlay import SettingsOverlay
 
 
 class GameScene(Scene):
@@ -17,28 +22,18 @@ class GameScene(Scene):
     online_manager: OnlineManager | None
     sprite_online: Sprite
     shop_manager: ShopManager
-    # 設定 overlay 狀態
-    settings_overlay_visible: bool
-    settings_overlay_bg: pg.Surface
+
+    # Overlay 狀態
+    settings_overlay: SettingsOverlay
+    backpack_overlay_visible: bool
 
     # Backpack overlay
-    backpack_overlay_visible: bool
     backpack_panel_sprite: Sprite
     backpack_back_button: Button
 
     # UI 按鈕
     settings_button: Button
     bag_button: Button
-    settings_back_button: Button
-
-    # 音量控制
-    volume: float
-    _prev_volume: float
-    _slider_rect: pg.Rect
-    _dragging_slider: bool
-    is_muted: bool
-    mute_button_on: Button
-    mute_button_off: Button
 
     # Heal 特效
     heal_effect_timer: float
@@ -49,6 +44,27 @@ class GameScene(Scene):
     # Shop NPC
     shop_npc: ShopNPC | None
 
+    # Icon cache
+    _icon_cache: dict[str, pg.Surface]
+
+    # 草叢狀態（隨機遇敵）
+    _in_bush_last_frame: bool
+    bush_global_cooldown_until: float
+    BUSH_ENCOUNTER_PROB: float
+    BUSH_COOLDOWN_SEC: float
+
+    # 敵人重生
+    ENEMY_RESPAWN_SEC: float
+    ENEMY_TARGET_COUNT: int
+
+    # Minimap
+    MINIMAP_WIDTH: int
+    MINIMAP_HEIGHT: int
+    minimap_surface: pg.Surface
+    minimap_rect: pg.Rect
+    minimap_scale: float
+    minimap_bg: pg.Surface
+
     def __init__(self):
         super().__init__()
 
@@ -56,11 +72,10 @@ class GameScene(Scene):
         manager = GameManager.load("saves/game0.json")
         if manager is None:
             Logger.error("Failed to load game manager")
-            exit(1)
+            raise SystemExit(1)
         self.game_manager = manager
 
         # ---------- Shop Manager ----------
-        # 用背包來顯示 Coins 等資訊
         self.shop_manager = ShopManager(self.game_manager.bag)
 
         # --- Shop NPC（只在 room.tmx） ---
@@ -79,41 +94,10 @@ class GameScene(Scene):
 
         self.sprite_online = Sprite(
             "ingame_ui/options1.png",
-            (GameSettings.TILE_SIZE, GameSettings.TILE_SIZE)
+            (GameSettings.TILE_SIZE, GameSettings.TILE_SIZE),
         )
 
-        # ---------- 設定 Overlay ----------
-        self.settings_overlay_visible = False
-
-        self.settings_overlay_bg = pg.Surface(
-            (GameSettings.SCREEN_WIDTH, GameSettings.SCREEN_HEIGHT),
-            flags=pg.SRCALPHA
-        )
-        self.settings_overlay_bg.fill((0, 0, 0, 150))
-
-        panel_w = GameSettings.SCREEN_WIDTH // 2
-        panel_h = GameSettings.SCREEN_HEIGHT // 2
-        panel_x = (GameSettings.SCREEN_WIDTH - panel_w) // 2
-        panel_y = (GameSettings.SCREEN_HEIGHT - panel_h) // 2
-
-        self.settings_panel_sprite = Sprite(
-            "UI/raw/UI_Flat_Frame03a.png",
-            (panel_w, panel_h)
-        )
-        self.settings_panel_sprite.rect.topleft = (panel_x, panel_y)
-
-        banner_w = GameSettings.SCREEN_WIDTH // 1.8
-        banner_h = GameSettings.SCREEN_HEIGHT // 7
-        banner_x = (GameSettings.SCREEN_WIDTH - banner_w) // 2
-        banner_y = (GameSettings.SCREEN_HEIGHT - banner_h) // 2 - 119
-
-        self.settings_banner = Sprite(
-            "UI/raw/UI_Flat_Banner01a.png",
-            (banner_w, banner_h)
-        )
-        self.settings_banner.rect.topleft = (banner_x, banner_y)
-
-        # ---------- 背包 Overlay ----------
+        # ---------- Backpack Overlay ----------
         self.backpack_overlay_visible = False
 
         self.bp_panel_w = int(GameSettings.SCREEN_WIDTH * 0.75)
@@ -121,11 +105,13 @@ class GameScene(Scene):
         self.bp_panel_x = (GameSettings.SCREEN_WIDTH - self.bp_panel_w) // 2
         self.bp_panel_y = (GameSettings.SCREEN_HEIGHT - self.bp_panel_h) // 2
         self.bp_panel_rect = pg.Rect(
-            self.bp_panel_x, self.bp_panel_y,
-            self.bp_panel_w, self.bp_panel_h
+            self.bp_panel_x,
+            self.bp_panel_y,
+            self.bp_panel_w,
+            self.bp_panel_h,
         )
 
-        # 字型
+        # 背包字型
         self.bp_font_title = pg.font.Font("assets/fonts/Pokemon Solid.ttf", 55)
         self.bp_font_texttitle = pg.font.Font("assets/fonts/Minecraft.ttf", 32)
         self.bp_font_text = pg.font.Font("assets/fonts/Minecraft.ttf", 24)
@@ -139,55 +125,16 @@ class GameScene(Scene):
             self.bp_panel_y + 20,
             btn_size,
             btn_size,
-            on_click=self._close_backpack_overlay
+            on_click=self._close_backpack_overlay,
         )
 
-        # Reset Popup 狀態
-        self.reset_popup = False
+        # Icon cache
+        self._icon_cache: dict[str, pg.Surface] = {}
 
-        # ---------- 音量控制 ----------
-        self.volume = GameSettings.AUDIO_VOLUME
-        self._prev_volume = self.volume
-        self._dragging_slider = False
-
-        self.ui_font = pg.font.Font("assets/fonts/Pokemon Solid.ttf", 30)
-        self.ui_titlefont = pg.font.Font("assets/fonts/Pokemon Solid.ttf", 50)
-
+        # ---------- 其他 UI 字型 ----------
         self.font_title = pg.font.Font("assets/fonts/Pokemon Solid.ttf", 55)
         self.font_text = pg.font.Font("assets/fonts/Minecraft.ttf", 24)
         self.npc_hint_font = pg.font.Font("assets/fonts/Minecraft.ttf", 20)
-
-        slider_width = panel_w - 160
-        slider_height = 10
-        slider_x = panel_x + 80
-        slider_y = panel_y + panel_h // 2 + 30
-        self._slider_rect = pg.Rect(slider_x, slider_y, slider_width, slider_height)
-
-        self.is_muted = False
-
-        btn_x = panel_w - 80
-        btn_y = panel_h + 65
-        btn_size = 30
-
-        self.mute_button_on = Button(
-            "UI/raw/UI_Flat_ToggleRightOff01a.png",
-            "UI/raw/UI_Flat_ToggleRightOn01a.png",
-            btn_x,
-            btn_y,
-            btn_size,
-            btn_size,
-            on_click=self._toggle_mute
-        )
-
-        self.mute_button_off = Button(
-            "UI/raw/UI_Flat_ToggleRightOn01a.png",
-            "UI/raw/UI_Flat_ToggleRightOff01a.png",
-            btn_x,
-            btn_y,
-            btn_size,
-            btn_size,
-            on_click=self._toggle_mute
-        )
 
         # ---------- 床回血愛心特效 ----------
         self.heal_effect_timer = 0.0
@@ -196,8 +143,18 @@ class GameScene(Scene):
 
         self.heal_effect_sprite = Sprite(
             "ingame_ui/baricon2.png",
-            (GameSettings.TILE_SIZE, GameSettings.TILE_SIZE)
+            (GameSettings.TILE_SIZE, GameSettings.TILE_SIZE),
         )
+
+        # ---------- 草叢觸發狀態（隨機遇敵） ----------
+        self._in_bush_last_frame = False
+        self.bush_global_cooldown_until = 0.0
+        self.BUSH_ENCOUNTER_PROB = 0.25   # 25% 機率
+        self.BUSH_COOLDOWN_SEC = 3.0      # 3 秒冷卻
+
+        # ---------- 敵人重生設定 ----------
+        self.ENEMY_RESPAWN_SEC = 600.0    # 10 分鐘
+        self.ENEMY_TARGET_COUNT = 5       # 目標同時存在 5 隻
 
         # ---------- 右上角按鈕 ----------
         btn_size = int(GameSettings.TILE_SIZE * 1.25)
@@ -221,78 +178,7 @@ class GameScene(Scene):
             bag_y,
             btn_size,
             btn_size,
-            on_click=self._open_backpack_overlay
-        )
-
-        # 設定視窗的「返回」按鈕
-        close_size = int(GameSettings.TILE_SIZE * 0.8)
-        close_x = panel_x + 30
-        close_y = panel_y + panel_h - close_size - 30
-        self.settings_back_button = Button(
-            "UI/button_back.png",
-            "UI/button_back_hover.png",
-            close_x,
-            close_y,
-            close_size,
-            close_size,
-            on_click=self._close_settings_overlay,
-        )
-
-        # ---------- Save / Load / Reset ----------
-        btn_w = int(GameSettings.TILE_SIZE)
-        btn_h = int(GameSettings.TILE_SIZE)
-        btn_y = panel_y + panel_h - btn_h - 30
-
-        save_x = panel_w + 195
-        load_x = save_x - btn_w - 10
-        reset_x = load_x - btn_w - 10
-
-        self.save_button = Button(
-            "UI/button_save.png",
-            "UI/button_save_hover.png",
-            save_x,
-            btn_y,
-            btn_w,
-            btn_h,
-            on_click=self._save_game,
-        )
-
-        self.load_button = Button(
-            "UI/button_load.png",
-            "UI/button_load_hover.png",
-            load_x,
-            btn_y,
-            btn_w,
-            btn_h,
-            on_click=self._load_game,
-        )
-
-        self.reset_button = Button(
-            "ingame_ui/options7.png",
-            "ingame_ui/options7.png",
-            reset_x + 20,
-            btn_y + 20,
-            40,
-            40,
-            on_click=self._open_reset_popup,
-        )
-
-        yes_x = GameSettings.SCREEN_WIDTH // 2 - 130
-        no_x = GameSettings.SCREEN_WIDTH // 2 + 30
-        p_y = GameSettings.SCREEN_HEIGHT // 2 + 40
-
-        self.yes_button = Button(
-            "UI/raw/UI_Flat_ButtonCheck01a.png",
-            "UI/raw/UI_Flat_ButtonCheck01a.png",
-            yes_x + 40, p_y, 50, 50,
-            on_click=self._confirm_reset
-        )
-
-        self.no_button = Button(
-            "UI/raw/UI_Flat_ButtonCross01a.png",
-            "UI/raw/UI_Flat_ButtonCross01a.png",
-            no_x, p_y, 50, 50,
-            on_click=self._cancel_reset
+            on_click=self._open_backpack_overlay,
         )
 
         # ---------- Minimap ----------
@@ -316,12 +202,26 @@ class GameScene(Scene):
         self.minimap_bg = pg.Surface((self.MINIMAP_WIDTH, self.MINIMAP_HEIGHT))
         self.minimap_bg.fill((30, 30, 30))
 
+        # ---------- 設定 Overlay ----------
+        self.settings_overlay = SettingsOverlay(self)
+
+        # 初始化目前這張地圖的敵人位置
+        self._init_enemy_trainers_for_current_map()
+
     # ------------------------------------------------------------------
-    # Scene 基本生命週期
+    # Scene 生命週期
     # ------------------------------------------------------------------
     @override
     def enter(self) -> None:
-        sound_manager.play_bgm("RBY 103 Pallet Town.ogg")
+        # 若有選過 BGM，就播玩家選的那一首；否則播預設
+        selected_bgm = getattr(GameSettings, "SELECTED_BGM", None)
+        if selected_bgm:
+            sound_manager.play_bgm(selected_bgm)
+        else:
+            default_bgm = "RBY 103 Pallet Town.ogg"
+            GameSettings.SELECTED_BGM = default_bgm
+            sound_manager.play_bgm(default_bgm)
+
         if self.online_manager:
             self.online_manager.enter()
 
@@ -334,140 +234,42 @@ class GameScene(Scene):
     # Overlay 開關
     # ------------------------------------------------------------------
     def _open_settings_overlay(self) -> None:
-        self.settings_overlay_visible = True
-
-    def _close_settings_overlay(self) -> None:
-        self.settings_overlay_visible = False
+        self.settings_overlay.open()
 
     def _open_backpack_overlay(self) -> None:
         self.backpack_overlay_visible = True
-        self.settings_overlay_visible = False
+        self.settings_overlay.close()
 
     def _close_backpack_overlay(self) -> None:
         self.backpack_overlay_visible = False
 
     # ------------------------------------------------------------------
-    # 音量相關
+    # Icon cache helper（背包用）
     # ------------------------------------------------------------------
-    def _get_knob_rect(self) -> pg.Rect:
-        knob_x = self._slider_rect.left + int(self.volume * self._slider_rect.width)
-        knob_y = self._slider_rect.centery
-        r = 10
-        return pg.Rect(knob_x - r, knob_y - r, r * 2, r * 2)
+    def _get_icon(self, sprite_path: str, size: tuple[int, int]) -> pg.Surface | None:
+        if not sprite_path:
+            return None
 
-    def _apply_volume(self) -> None:
-        GameSettings.AUDIO_VOLUME = self.volume
-        if sound_manager.current_bgm:
-            sound_manager.current_bgm.set_volume(self.volume)
+        key = f"{sprite_path}|{size[0]}x{size[1]}"
+        if key in self._icon_cache:
+            return self._icon_cache[key]
 
-    def _toggle_mute(self) -> None:
-        if not self.is_muted:
-            self.is_muted = True
-            self._prev_volume = self.volume
-            self.volume = 0.0
-        else:
-            self.is_muted = False
-            self.volume = self._prev_volume if self._prev_volume > 0 else 0.5
-        self._apply_volume()
-
-    def _update_settings_ui(self, dt: float) -> None:
-        if self.is_muted:
-            self.mute_button_off.update(dt)
-        else:
-            self.mute_button_on.update(dt)
-
-        self.settings_back_button.update(dt)
-        self.save_button.update(dt)
-        self.load_button.update(dt)
-        self.reset_button.update(dt)
-
-        if self.reset_popup:
-            self.yes_button.update(dt)
-            self.no_button.update(dt)
-            return
-
-        mx, my = input_manager.mouse_pos
-
-        if input_manager.mouse_pressed(1):
-            knob_rect = self._get_knob_rect()
-            if knob_rect.collidepoint((mx, my)) or self._slider_rect.collidepoint((mx, my)):
-                self._dragging_slider = True
-
-        if self._dragging_slider and input_manager.mouse_down(1):
-            t = (mx - self._slider_rect.left) / self._slider_rect.width
-            t = max(0.0, min(1.0, t))
-            self.volume = t
-            self._apply_volume()
-
-        if self._dragging_slider and input_manager.mouse_released(1):
-            self._dragging_slider = False
-
-    # ------------------------------------------------------------------
-    # 存檔 / 載入 / Reset
-    # ------------------------------------------------------------------
-    def _save_game(self) -> None:
         try:
-            import os
-            os.makedirs("saves", exist_ok=True)
-            self.game_manager.save("saves/game0.json")
-            Logger.info("Game saved to saves/game0.json")
+            img = pg.image.load("assets/images/" + sprite_path).convert_alpha()
+            img = pg.transform.scale(img, size)
+            self._icon_cache[key] = img
+            return img
         except Exception as e:
-            Logger.error(f"Save failed: {e}")
-
-    def _load_game(self) -> None:
-        try:
-            manager = GameManager.load("saves/game0.json")
-            if manager is not None:
-                self.game_manager = manager
-                Logger.info("Game loaded from saves/game0.json")
-                self.volume = GameSettings.AUDIO_VOLUME
-                self._prev_volume = self.volume
-                self._apply_volume()
-            else:
-                Logger.error("Load returned None (no save file?)")
-        except FileNotFoundError:
-            Logger.error("Save file not found: saves/game0.json")
-        except Exception as e:
-            Logger.error(f"Load failed: {e}")
-
-    def _reset_game(self) -> None:
-        import shutil
-        try:
-            shutil.copy("saves/backup.json", "saves/game0.json")
-            Logger.info("Game reset to initial state.")
-            manager = GameManager.load("saves/game0.json")
-            if manager:
-                self.game_manager = manager
-                Logger.info("Initial map + player loaded successfully.")
-            self.volume = GameSettings.AUDIO_VOLUME
-            self._prev_volume = self.volume
-            self._apply_volume()
-        except Exception as e:
-            Logger.error(f"Reset failed: {e}")
-
-    def _open_reset_popup(self) -> None:
-        self.reset_popup = True
-
-    def _cancel_reset(self) -> None:
-        self.reset_popup = False
-
-    def _confirm_reset(self) -> None:
-        import shutil
-        try:
-            shutil.copy("saves/backup.json", "saves/game0.json")
-            Logger.info("Reset → backup.json 覆蓋 game0.json")
-            manager = GameManager.load("saves/game0.json")
-            if manager:
-                self.game_manager = manager
-            self.reset_popup = False
-        except Exception as e:
-            Logger.error(f"Reset failed: {e}")
+            Logger.error(f"Failed to load icon {sprite_path}: {e}")
+            return None
 
     # ------------------------------------------------------------------
     # 背包 Overlay 畫面
     # ------------------------------------------------------------------
     def _draw_backpack_overlay(self, screen: pg.Surface) -> None:
-        dim = pg.Surface((GameSettings.SCREEN_WIDTH, GameSettings.SCREEN_HEIGHT), pg.SRCALPHA)
+        dim = pg.Surface(
+            (GameSettings.SCREEN_WIDTH, GameSettings.SCREEN_HEIGHT), pg.SRCALPHA
+        )
         dim.fill((0, 0, 0, 150))
         screen.blit(dim, (0, 0))
 
@@ -489,10 +291,12 @@ class GameScene(Scene):
 
         y += lh
         for m in bag._monsters_data:
+            icon_surf = None
             if m.get("sprite_path"):
-                icon = pg.image.load("assets/images/" + m["sprite_path"]).convert_alpha()
-                icon = pg.transform.scale(icon, (32, 32))
-                screen.blit(icon, (x, y))
+                icon_surf = self._get_icon(m["sprite_path"], (32, 32))
+
+            if icon_surf:
+                screen.blit(icon_surf, (x, y))
                 text_offset_x = x + 40
             else:
                 text_offset_x = x
@@ -511,10 +315,12 @@ class GameScene(Scene):
 
         y += lh
         for it in bag._items_data:
+            icon_surf = None
             if it.get("sprite_path"):
-                icon = pg.image.load("assets/images/" + it["sprite_path"]).convert_alpha()
-                icon = pg.transform.scale(icon, (32, 32))
-                screen.blit(icon, (x, y))
+                icon_surf = self._get_icon(it["sprite_path"], (32, 32))
+
+            if icon_surf:
+                screen.blit(icon_surf, (x, y))
                 text_offset_x = x + 40
             else:
                 text_offset_x = x
@@ -524,8 +330,10 @@ class GameScene(Scene):
             screen.blit(s, (text_offset_x, y))
             y += 40
 
-    def _draw_shop_hint(self, screen: pg.Surface, camera) -> None:
-        """在商店 NPC 頭上畫一行提示字（只在 room.tmx 生效）"""
+    # ------------------------------------------------------------------
+    # 商店 NPC 提示 & 開啟檢查
+    # ------------------------------------------------------------------
+    def _draw_shop_hint(self, screen: pg.Surface, camera: PositionCamera) -> None:
         if not self.shop_npc:
             return
         if not self.game_manager.player:
@@ -533,30 +341,25 @@ class GameScene(Scene):
         if self.game_manager.current_map.path_name != "room.tmx":
             return
 
-        # 玩家與 NPC 的距離
         dx = self.shop_npc.position.x - self.game_manager.player.position.x
         dy = self.shop_npc.position.y - self.game_manager.player.position.y
         dist2 = dx * dx + dy * dy
 
-        # 超過一定距離就不顯示（大約 4 格距離內才顯示）
         max_dist = GameSettings.TILE_SIZE * 4
         if dist2 > max_dist * max_dist:
             return
 
-        # 把 NPC 世界座標轉成螢幕座標
         npc_screen_pos = camera.transform_position_as_position(self.shop_npc.position)
 
         text = "Press E to open shop"
         text_surf = self.npc_hint_font.render(text, True, (255, 255, 255))
 
-        # 讓文字在 NPC 頭頂上方一點
         text_rect = text_surf.get_rect()
         text_rect.midbottom = (
             npc_screen_pos.x + GameSettings.TILE_SIZE // 2,
-            npc_screen_pos.y - 8
+            npc_screen_pos.y - 8,
         )
 
-        # 背景小框框
         bg_rect = text_rect.inflate(10, 6)
         bg_surf = pg.Surface(bg_rect.size, pg.SRCALPHA)
         bg_surf.fill((0, 0, 0, 150))
@@ -565,7 +368,6 @@ class GameScene(Scene):
         screen.blit(text_surf, text_rect.topleft)
 
     def _check_shop_open(self) -> None:
-        """靠近商店 NPC 並按 E 開啟商店 overlay"""
         if not self.shop_npc:
             return
         if not self.game_manager.player:
@@ -582,29 +384,54 @@ class GameScene(Scene):
 
         if input_manager.key_pressed(pg.K_e):
             self.shop_manager.open()
-            # 避免跟其他 overlay 打架的話，也可以選擇關掉它們：
-            self.settings_overlay_visible = False
             self.backpack_overlay_visible = False
+            self.settings_overlay.close()
 
     # ------------------------------------------------------------------
-    # 草叢 & 床回血
+    # 草叢觸發 BushScene（隨機 encounter）
     # ------------------------------------------------------------------
     def _check_bush_interaction(self) -> None:
-        if not self.game_manager.player:
+        """
+        寶可夢風格的隨機遇敵：
+        - 玩家每次「從非草叢 → 踩進草叢」時，有機率進入 BushScene（猜歌）
+        - 觸發後會有一段全域冷卻時間，在冷卻內不會再觸發
+        """
+        player = self.game_manager.player
+        if not player:
+            self._in_bush_last_frame = False
             return
 
-        player_rect = self.game_manager.player.animation.rect
         bush_rects = self.game_manager.current_map.get_bush_rects()
+        if not bush_rects:
+            self._in_bush_last_frame = False
+            return
 
-        for r in bush_rects:
-            if player_rect.colliderect(r):
-                if input_manager.key_pressed(pg.K_SPACE):
-                    from src.core.services import scene_manager
+        player_rect = player.animation.rect
+
+        # 這一幀是否在任一草叢上
+        in_bush_now = any(player_rect.colliderect(r) for r in bush_rects)
+
+        # 只有在「上一幀不在草叢、這一幀剛踏進草叢」時才考慮觸發
+        if in_bush_now and not self._in_bush_last_frame:
+            now = time.time()
+
+            # 冷卻結束才可能觸發
+            if now >= self.bush_global_cooldown_until:
+                # 隨機 roll 機率
+                if random.random() < self.BUSH_ENCOUNTER_PROB:
                     scene_manager.change_scene("bush")
-                break
+                    # 設定冷卻時間
+                    self.bush_global_cooldown_until = now + self.BUSH_COOLDOWN_SEC
 
+        # 記錄本幀狀態，下次比較用
+        self._in_bush_last_frame = in_bush_now
+
+    # ------------------------------------------------------------------
+    # 床回血檢查
+    # ------------------------------------------------------------------
     def _check_bed_heal(self) -> None:
         if not self.game_manager.player:
+            self._on_bed_last_frame = False
             return
 
         current_map = self.game_manager.current_map
@@ -631,6 +458,137 @@ class GameScene(Scene):
         self._on_bed_last_frame = on_bed_now
 
     # ------------------------------------------------------------------
+    # 敵人：隨機位置 + 10 分鐘 respawn
+    # ------------------------------------------------------------------
+    def _find_random_enemy_spawn_position(self) -> Position | None:
+        """
+        在目前地圖上找一個可以放敵人的位置：
+        - 不碰撞地圖
+        - 不跟玩家重疊
+        - 不跟其他敵人重疊
+        """
+        tile = GameSettings.TILE_SIZE
+        surface = self.game_manager.current_map._surface
+        max_x = surface.get_width() - tile
+        max_y = surface.get_height() - tile
+
+        for _ in range(200):
+            x = random.randint(0, max_x)
+            y = random.randint(0, max_y)
+            rect = pg.Rect(x, y, tile, tile)
+
+            # 地圖 / NPC / 其他訓練家 碰撞
+            if self.game_manager.check_collision(rect):
+                continue
+
+            # 不要一出生就黏在玩家身上
+            if self.game_manager.player and rect.colliderect(
+                self.game_manager.player.animation.rect
+            ):
+                continue
+
+            # 不和其他敵人重疊
+            overlap = False
+            for e in self.game_manager.current_enemy_trainers:
+                if rect.colliderect(e.animation.rect):
+                    overlap = True
+                    break
+            if overlap:
+                continue
+
+            return Position(x, y)
+
+        return None
+
+    def _init_enemy_trainers_for_current_map(self) -> None:
+        """
+        初始化目前這張地圖的敵人：
+        - 若有存在的 enemy_trainers，就重新分配位置
+        - 若數量不足 ENEMY_TARGET_COUNT，就補到指定數量
+        """
+        trainers = self.game_manager.current_enemy_trainers
+
+        # 如果沒有任何訓練家，先創一些
+        while len(trainers) < self.ENEMY_TARGET_COUNT:
+            pos = self._find_random_enemy_spawn_position()
+            if not pos:
+                break
+            enemy = EnemyTrainer(pos.x, pos.y, self.game_manager)
+            trainers.append(enemy)
+
+        now = time.time()
+        for enemy in trainers:
+            pos = self._find_random_enemy_spawn_position()
+            if not pos:
+                continue
+            enemy.position = pos
+            enemy.animation.update_pos(pos)
+            enemy.defeated = False
+            enemy.defeated_time = None
+            enemy.last_spawn_time = now
+
+    def _update_enemy_respawn(self) -> None:
+        """
+        每幀檢查：
+        - 被打敗超過 10 分鐘 → 在新位置 respawn
+        - 沒被打卻站同一個位置超過 10 分鐘 → 換一個位置
+        """
+        trainers = self.game_manager.current_enemy_trainers
+        now = time.time()
+
+        for enemy in trainers:
+            # 正在戰鬥中的敵人，不處理（避免瞬移）
+            if self.game_manager.current_enemy is enemy and self.game_manager.in_battle:
+                continue
+
+            # 已被打敗 → 看是否該重生
+            if enemy.defeated:
+                if enemy.defeated_time is not None and now - enemy.defeated_time >= self.ENEMY_RESPAWN_SEC:
+                    pos = self._find_random_enemy_spawn_position()
+                    if pos:
+                        enemy.position = pos
+                        enemy.animation.update_pos(pos)
+                    enemy.defeated = False
+                    enemy.defeated_time = None
+                    enemy.last_spawn_time = now
+            else:
+                # 沒被打，但已經站太久 → 換點
+                if now - enemy.last_spawn_time >= self.ENEMY_RESPAWN_SEC:
+                    pos = self._find_random_enemy_spawn_position()
+                    if pos:
+                        enemy.position = pos
+                        enemy.animation.update_pos(pos)
+                        enemy.last_spawn_time = now
+
+    def _check_enemy_battle_trigger(self) -> None:
+        """
+        敵人戰鬥觸發：
+        - 前提：敵人已偵測到玩家（enemy.detected == True）
+        - 玩家按 SPACE 才會進入 BattleScene
+        - 一次只會進入一場戰鬥
+        """
+        if self.game_manager.in_battle:
+            return
+        player = self.game_manager.player
+        if not player:
+            return
+
+        for enemy in self.game_manager.current_enemy_trainers:
+            if enemy.defeated:
+                continue
+            if not enemy.detected:
+                continue
+
+            # 玩家按 SPACE 才開戰
+            if input_manager.key_pressed(pg.K_SPACE):
+                # 標記正在戰鬥的敵人
+                self.game_manager.current_enemy = enemy
+                self.game_manager.in_battle = True
+                enemy.last_spawn_time = time.time()
+                scene_manager.change_scene("battle")
+                return
+
+    # ------------------------------------------------------------------
     # Minimap 更新
     # ------------------------------------------------------------------
     def _update_minimap(self) -> None:
@@ -653,17 +611,17 @@ class GameScene(Scene):
     # ------------------------------------------------------------------
     @override
     def update(self, dt: float) -> None:
-        # 0. 商店 overlay 開著 → 優先更新商店，暫停遊戲
+        # 0. 商店 overlay
         if self.shop_manager.visible:
             self.shop_manager.update(dt)
             return
 
-        # 1. 設定視窗開著 → 只更新設定
-        if self.settings_overlay_visible:
-            self._update_settings_ui(dt)
+        # 1. 設定視窗
+        if self.settings_overlay.visible:
+            self.settings_overlay.update(dt)
             return
 
-        # 2. 背包視窗開著 → 只更新背包關閉按鈕
+        # 2. 背包 overlay
         if self.backpack_overlay_visible:
             self.backpack_back_button.update(dt)
             return
@@ -675,7 +633,6 @@ class GameScene(Scene):
         if self.game_manager.current_map is not old_map:
             self._update_minimap()
 
-            # --- shop NPC refresh on map change ---
             if self.game_manager.current_map.path_name == "room.tmx":
                 if self.shop_npc is None:
                     self.shop_npc = ShopNPC(self.game_manager)
@@ -684,11 +641,14 @@ class GameScene(Scene):
                 self.shop_npc = None
                 self.game_manager.shop_npc = None
 
-        # 玩家
+            # 地圖切換時重新初始化敵人
+            self._init_enemy_trainers_for_current_map()
+
+        # Player
         if self.game_manager.player:
             self.game_manager.player.update(dt)
 
-        # 敵人
+        # Enemies
         for enemy in self.game_manager.current_enemy_trainers:
             enemy.update(dt)
 
@@ -696,8 +656,10 @@ class GameScene(Scene):
         if self.shop_npc and self.game_manager.current_map.path_name == "room.tmx":
             self.shop_npc.update(dt)
 
+        # Bag
         self.game_manager.bag.update(dt)
 
+        # Online
         if self.game_manager.player is not None and self.online_manager is not None:
             _ = self.online_manager.update(
                 self.game_manager.player.position.x,
@@ -705,10 +667,14 @@ class GameScene(Scene):
                 self.game_manager.current_map.path_name,
             )
 
+        # Bed / Bush / Shop / Enemy battle & respawn
         self._check_bed_heal()
         self._check_bush_interaction()
-        self._check_shop_open()  # ★ 每幀檢查是否要開啟商店
+        self._check_shop_open()
+        self._check_enemy_battle_trigger()
+        self._update_enemy_respawn()
 
+        # Heal 特效時間
         if self.heal_effect_timer > 0:
             self.heal_effect_timer -= dt
             if self.heal_effect_timer < 0:
@@ -723,25 +689,25 @@ class GameScene(Scene):
     # ------------------------------------------------------------------
     @override
     def draw(self, screen: pg.Surface) -> None:
-        # 1. 先決定相機
+        # 1. Camera
         if self.game_manager.player:
             camera = self.game_manager.player.camera
         else:
             camera = PositionCamera(0, 0)
 
-        # 2. 畫地圖
+        # 2. Map
         self.game_manager.current_map.draw(screen, camera)
 
-        # 3. 畫玩家
+        # 3. Player
         if self.game_manager.player:
             self.game_manager.player.draw(screen, camera)
 
-        # 4. 櫃台後面的豬豬 NPC ＋ 頭頂提示字
+        # 4. Shop NPC + hint
         if self.shop_npc and self.game_manager.current_map.path_name == "room.tmx":
             self.shop_npc.draw(screen, camera)
             self._draw_shop_hint(screen, camera)
 
-        # 5. 床回血愛心特效
+        # 5. 床回血特效
         if self.heal_effect_timer > 0 and self.game_manager.player:
             t = 1.0 - (self.heal_effect_timer / self.HEAL_EFFECT_DURATION)
             t = max(0.0, min(1.0, t))
@@ -760,9 +726,10 @@ class GameScene(Scene):
 
         # 6. 敵人
         for enemy in self.game_manager.current_enemy_trainers:
-            enemy.draw(screen, camera)
+            if not enemy.defeated:
+                enemy.draw(screen, camera)
 
-        # 7. 背包資料 UI
+        # 7. Bag UI
         self.game_manager.bag.draw(screen)
 
         # 8. 線上玩家
@@ -781,14 +748,12 @@ class GameScene(Scene):
         self.settings_button.draw(screen)
         self.bag_button.draw(screen)
 
-        # 10. 設定 overlay（如果你有 _draw_settings_overlay 可以在這裡畫）
-
-        # 11. 背包 overlay
+        # 10. 背包 overlay
         if self.backpack_overlay_visible:
             self._draw_backpack_overlay(screen)
             self.backpack_back_button.draw(screen)
 
-        # 12. Minimap
+        # 11. Minimap
         screen.blit(self.minimap_surface, self.minimap_rect)
 
         player = self.game_manager.player
@@ -799,13 +764,16 @@ class GameScene(Scene):
             pg.draw.circle(
                 screen,
                 (255, 80, 80),
-                (self.minimap_rect.left + mx,
-                 self.minimap_rect.top + my),
-                3
+                (self.minimap_rect.left + mx, self.minimap_rect.top + my),
+                3,
             )
 
         pg.draw.rect(screen, (255, 255, 255), self.minimap_rect, 2)
 
-        # 13. 商店 overlay（最後蓋在最上層）
+        # 12. 商店 overlay
         if self.shop_manager.visible:
             self.shop_manager.draw(screen)
+
+        # 13. 設定 overlay（最後畫在最上層）
+        if self.settings_overlay.visible:
+            self.settings_overlay.draw(screen)

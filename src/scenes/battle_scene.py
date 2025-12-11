@@ -1,3 +1,4 @@
+import time
 import pygame as pg
 import json
 import random
@@ -9,7 +10,6 @@ from typing import override
 
 
 class BattleScene(Scene):
-
     def __init__(self) -> None:
         super().__init__()
         self.font = pg.font.Font("assets/fonts/Minecraft.ttf", 32)
@@ -41,12 +41,12 @@ class BattleScene(Scene):
         self.message = "A wild enemy appears!"
         self.win = False
 
-        # 📝 戰鬥中用的訊息 log + 打字效果（只在 state=="battle" 時用）
-        self.message_log: list[str] = []    # 戰鬥中的訊息
-        self.full_message: str = ""         # log 最後一行的完整字串
-        self.visible_char_count: int = 0    # 打字效果：目前顯示到第幾個字
-        self.typing_speed: float = 10.0     # 每秒幾個字
-        self.typing_timer: float = 0.0      # 計時器
+        # 打字效果訊息
+        self.message_log: list[str] = []
+        self.full_message: str = ""
+        self.visible_char_count: int = 0
+        self.typing_speed: float = 10.0
+        self.typing_timer: float = 0.0
 
         self.message_window_rect = pg.Rect(
             60,
@@ -69,7 +69,7 @@ class BattleScene(Scene):
 
     @override
     def enter(self) -> None:
-        # 1️⃣ 拿 GameScene，取得玩家目前的背包怪
+        # 取得 GameScene / player team
         from src.scenes.game_scene import GameScene
         self.game_scene: GameScene = scene_manager._scenes["game"]
         self.player_team = self.game_scene.game_manager.bag._monsters_data
@@ -88,8 +88,8 @@ class BattleScene(Scene):
             self.message = "You have NO monsters... Press SPACE to go back."
             return
 
-
-        with open("saves/backup.json", "r") as f:
+        # 從 backup.json 抽一隻敵人
+        with open("saves/backup.json", "r", encoding="utf-8") as f:
             data = json.load(f)
         wild_pool = data["bag"]["monsters"]
         enemy = random.choice(wild_pool)
@@ -103,7 +103,7 @@ class BattleScene(Scene):
         self.state = "select"
         self.message = ""
 
-    def _choose_monster(self):
+    def _choose_monster(self) -> None:
         self.current_mon = self.player_team[self.selected_index]
 
         self.player_name = self.current_mon["name"]
@@ -120,7 +120,24 @@ class BattleScene(Scene):
         self._reset_message_typing()
         self._add_battle_message(f"You sent out {self.player_name}!")
 
+    def _mark_enemy_result(self) -> None:
+        """
+        把這場戰鬥的結果寫回 GameManager：
+        - 如果贏了：current_enemy.defeated = True, defeated_time = now
+        - 不管結果如何，in_battle = False, current_enemy = None
+        """
+        gm = self.game_scene.game_manager
+
+        enemy = gm.current_enemy
+        if self.win and enemy is not None:
+            enemy.defeated = True
+            enemy.defeated_time = time.time()
+
+        gm.current_enemy = None
+        gm.in_battle = False
+
     def _end_battle(self) -> None:
+        self._mark_enemy_result()
         self.message_log.clear()
         self._reset_message_typing()
         scene_manager.change_scene("game")
@@ -133,13 +150,13 @@ class BattleScene(Scene):
             if chars_to_show > self.visible_char_count:
                 self.visible_char_count = min(chars_to_show, len(self.full_message))
 
-        # ----------- 結束狀態 -----------
+        # ----------- 結束狀態 -----------    
         if self.state == "done":
             if input_manager.key_pressed(pg.K_SPACE):
                 self._end_battle()
             return
 
-        # ----------- 選怪狀態 -----------
+        # ----------- 選怪狀態 -----------    
         if self.state == "select":
             if input_manager.key_pressed(pg.K_UP):
                 self.selected_index = (self.selected_index - 1) % len(self.player_team)
@@ -149,13 +166,13 @@ class BattleScene(Scene):
                 self._choose_monster()
             return
 
-        # ----------- 戰鬥結束後（顯示結果） -----------
+        # ----------- 戰鬥結束後（顯示結果） -----------    
         if self.battle_over:
             if input_manager.key_pressed(pg.K_SPACE):
                 self._end_battle()
             return
 
-        # ----------- 戰鬥狀態 -----------
+        # ----------- 戰鬥狀態 -----------    
         if self.state == "battle":
             # 玩家回合
             if self.player_turn:
@@ -182,7 +199,6 @@ class BattleScene(Scene):
 
                         self.message = f"{self.enemy_name} has been defeated!!! Press SPACE to continue."
                     else:
-                        # 戰鬥中間訊息
                         self._add_battle_message(f"You attacked! {self.enemy_name} -{damage} HP.")
                         self.player_turn = False
                         self.enemy_has_acted = False
@@ -203,6 +219,7 @@ class BattleScene(Scene):
                         self.player_hp = 0
                         self.battle_over = True
                         self.state = "done"
+                        self.win = False
                         self.message = "You lost... Press SPACE to continue."
                     else:
                         self._add_battle_message(f"{self.enemy_name} attacked! You -{damage} HP. Press SPACE.")
@@ -240,7 +257,7 @@ class BattleScene(Scene):
             screen.blit(msg, (80, 380))
             return
 
-        # ----------- 戰鬥 / 結果 畫面 -----------
+        # ----------- 戰鬥 / 結果 畫面 -----------    
         title = self.fonttitle.render("BATTLE", True, (255, 255, 255))
         screen.blit(
             title,
@@ -270,7 +287,7 @@ class BattleScene(Scene):
 
         elif self.battle_over and self.win:
             mes = f"Your {self.player_name} recovered to * {self.player_hp} * HP"
-            mes2 = f"and advanced to level * {self.player_level} *. "
+            mes2 = f"and advanced to level * {self.player_level} *."
             wintext1 = self.fontwin.render(mes, True, (249, 248, 230))
             wintext2 = self.fontwin.render(mes2, True, (249, 248, 230))
             rect1 = wintext1.get_rect(center=(GameSettings.SCREEN_WIDTH // 2, 350))
@@ -278,19 +295,17 @@ class BattleScene(Scene):
             screen.blit(wintext1, rect1)
             screen.blit(wintext2, rect2)
 
-        # ----------- 底部訊息 / 戰鬥視窗 -----------
-
+        # ----------- 底部訊息 / 戰鬥視窗 -----------    
         if self.state == "battle":
             rect = self.message_window_rect
-            pg.draw.rect(screen, (53, 52, 51), rect)         # 深灰底
-            pg.draw.rect(screen, (255, 255, 255), rect, 3)   # 白框
+            pg.draw.rect(screen, (53, 52, 51), rect)
+            pg.draw.rect(screen, (255, 255, 255), rect, 3)
 
             start_y = rect.top + 20
             line_h = 35
 
             lines = self.message_log[:-1]
 
-            # 最後一行用打字效果顯示
             if self.full_message:
                 visible_last = self.full_message[:self.visible_char_count]
                 if visible_last:
@@ -299,7 +314,6 @@ class BattleScene(Scene):
             for i, txt in enumerate(lines[-5:]):
                 msg_surface = self.font.render(txt, True, (255, 255, 0))
                 screen.blit(msg_surface, (rect.left + 20, start_y + i * line_h))
-
         else:
             msg = self.font.render(self.message, True, (255, 255, 0))
             rect_msg = msg.get_rect(center=(GameSettings.SCREEN_WIDTH // 2, 500))

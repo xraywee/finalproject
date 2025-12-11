@@ -14,28 +14,31 @@ if TYPE_CHECKING:
 
 class GameManager:
     # Entities
-    player: Player | None
-    enemy_trainers: dict[str, list[EnemyTrainer]]
-    shop_npc: ShopNPC | None   # ⭐ 新增 NPC
+    player: "Player | None"
+    enemy_trainers: dict[str, list["EnemyTrainer"]]
+    shop_npc: "ShopNPC | None"   # ⭐ NPC
 
     bag: "Bag"
 
     # Map properties
     current_map_key: str
-    maps: dict[str, Map]
+    maps: dict[str, "Map"]
 
     # Changing Scene properties
     should_change_scene: bool
     next_map: str
-    
+
+    # ⭐ 戰鬥相關（給 GameScene / BattleScene 用）
+    in_battle: bool
+    current_enemy: "EnemyTrainer | None"
 
     def __init__(
         self,
-        maps: dict[str, Map],
+        maps: dict[str, "Map"],
         start_map: str,
-        player: Player | None,
-        enemy_trainers: dict[str, list[EnemyTrainer]],
-        bag: Bag | None = None,
+        player: "Player | None",
+        enemy_trainers: dict[str, list["EnemyTrainer"]],
+        bag: "Bag | None" = None,
     ):
         from src.data.bag import Bag
 
@@ -48,25 +51,33 @@ class GameManager:
         self.should_change_scene = False
         self.next_map = ""
 
+        # NPC
         self.shop_npc = None  # ⭐ 初始化 NPC
 
+        # ⭐ 戰鬥狀態
+        self.in_battle = False          # 是否正在 battle_scene 中
+        self.current_enemy = None       # 本場戰鬥對應的 EnemyTrainer
 
+    # ---------------------------------------------------------
+    # Map / Trainers
+    # ---------------------------------------------------------
     @property
-    def current_map(self) -> Map:
+    def current_map(self) -> "Map":
         return self.maps[self.current_map_key]
 
     @property
-    def current_enemy_trainers(self) -> list[EnemyTrainer]:
+    def current_enemy_trainers(self) -> list["EnemyTrainer"]:
         return self.enemy_trainers[self.current_map_key]
 
-
+    # ---------------------------------------------------------
+    # Map switching
+    # ---------------------------------------------------------
     def switch_map(self, target: str) -> None:
         if target not in self.maps:
             Logger.warning(f"Map '{target}' not loaded; cannot switch.")
             return
         self.next_map = target
         self.should_change_scene = True
-
 
     def try_switch_map(self) -> None:
         """真正切地圖"""
@@ -78,7 +89,9 @@ class GameManager:
             if self.player:
                 self.player.position = self.maps[self.current_map_key].spawn
 
-
+    # ---------------------------------------------------------
+    # Collision
+    # ---------------------------------------------------------
     def check_collision(self, rect: pg.Rect) -> bool:
         """改成：地圖牆壁 + 訓練家 + NPC"""
 
@@ -91,27 +104,64 @@ class GameManager:
             if rect.colliderect(entity.animation.rect):
                 return True
 
-        # ⭐ 新增 ShopNPC 碰撞（只要存在就擋）
+        # ⭐ ShopNPC 碰撞（只要存在就擋）
         if self.shop_npc is not None:
             if self.shop_npc.animation.rect.colliderect(rect):
                 return True
 
         return False
 
+    # ======================================================
+    # Save / Load
+    # ======================================================
+    def to_dict(self) -> dict:
+        """
+        把目前遊戲狀態轉成可以寫進 JSON 的 dict。
+        load() 會用同樣的格式把它讀回來。
+        """
+        from src.maps.map import Map
+        from src.entities.enemy_trainer import EnemyTrainer
 
-    # ======================================================
-    # Save / Load 相關（不改）
-    # ======================================================
-    
+        maps_data: list[dict] = []
+
+        # 對每一張地圖，把它自己的資料 + 該地圖上的 enemy_trainers 一起寫出去
+        for path, m in self.maps.items():
+            # Map 自己的資料
+            entry = m.to_dict() if hasattr(m, "to_dict") else {}
+
+            # 該地圖的敵方訓練家
+            trainers = self.enemy_trainers.get(path, [])
+            entry["enemy_trainers"] = [
+                t.to_dict() if hasattr(t, "to_dict") else {}
+                for t in trainers
+            ]
+
+            # Map.from_dict 會用 entry["path"] 來辨識是哪一張地圖，
+            # 所以原本的 to_dict() 裡應該已經有放 "path" 了。
+            maps_data.append(entry)
+
+        return {
+            "current_map": self.current_map_key,
+            "map": maps_data,
+            "player": self.player.to_dict()
+            if (self.player and hasattr(self.player, "to_dict"))
+            else None,
+            "bag": self.bag.to_dict()
+            if (self.bag and hasattr(self.bag, "to_dict"))
+            else None,
+        }
+
     def save(self, path: str) -> None:
+        """
+        把 GameManager 狀態存成 JSON 檔。
+        """
         try:
-            with open(path, "w") as f:
-                json.dump(self.to_dict(), f, indent=2)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.to_dict(), f, indent=2, ensure_ascii=False)
             Logger.info(f"Game saved to {path}")
         except Exception as e:
             Logger.warning(f"Failed to save game: {e}")
 
-             
     @classmethod
     def load(cls, path: str) -> "GameManager | None":
         if not os.path.exists(path):
@@ -122,8 +172,8 @@ class GameManager:
         from src.entities.player import Player
         from src.entities.enemy_trainer import EnemyTrainer
         from src.data.bag import Bag
-        
-        with open(path, "r") as f:
+
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
         Logger.info("Loading maps")
@@ -132,23 +182,25 @@ class GameManager:
         trainers: dict[str, list[EnemyTrainer]] = {}
 
         for entry in maps_data:
-            path = entry["path"]
-            maps[path] = Map.from_dict(entry)
-            trainers[path] = []  # init empty
+            map_path = entry["path"]
+            maps[map_path] = Map.from_dict(entry)
+            trainers[map_path] = []  # 先建空 list，等一下再填 enemy_trainers
 
+        # 初始化 GameManager（先沒有 player / bag，之後再補）
         gm = cls(maps, data["current_map"], None, trainers, bag=None)
 
         Logger.info("Loading enemy trainers")
         for m in data["map"]:
             raw_data = m["enemy_trainers"]
-            gm.enemy_trainers[m["path"]] = [EnemyTrainer.from_dict(t, gm) for t in raw_data]
+            gm.enemy_trainers[m["path"]] = [
+                EnemyTrainer.from_dict(t, gm) for t in raw_data
+            ]
 
         Logger.info("Loading Player")
         if data.get("player"):
             gm.player = Player.from_dict(data["player"], gm)
 
         Logger.info("Loading bag")
-        from src.data.bag import Bag as _Bag
-        gm.bag = Bag.from_dict(data.get("bag", {})) if data.get("bag") else _Bag([], [])
+        gm.bag = Bag.from_dict(data.get("bag", {})) if data.get("bag") else Bag([], [])
 
         return gm

@@ -49,7 +49,7 @@ class Engine:
             self.render()
 
     def handle_events(self):
-        input_manager.reset()
+        input_manager._events.clear()
         for event in pg.event.get():
             if event.type == pg.QUIT:
                 self.running = False
