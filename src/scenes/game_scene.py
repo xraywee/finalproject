@@ -573,13 +573,9 @@ class GameScene(Scene):
             return
 
         for enemy in self.game_manager.current_enemy_trainers:
-            if enemy.defeated:
-                continue
-            if not enemy.detected:
-                continue
 
             # 玩家按 SPACE 才開戰
-            if input_manager.key_pressed(pg.K_SPACE):
+            if enemy.detected and input_manager.key_pressed(pg.K_SPACE):
                 # 標記正在戰鬥的敵人
                 self.game_manager.current_enemy = enemy
                 self.game_manager.in_battle = True

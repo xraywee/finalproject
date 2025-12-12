@@ -184,9 +184,11 @@ class GuessSongQuiz:
     # 更新：由 BushScene.update 呼叫
     # ------------------------------------------------------------------
     def update(self, dt: float) -> None:
+        # 已經結束（答對、答錯、放棄、timeout）就不處理了
         if self.done:
             return
 
+        # 理論上不會發生，保險
         if not self.current_question:
             self.done = True
             self.correct = False
@@ -194,11 +196,14 @@ class GuessSongQuiz:
             self._finish_input()
             return
 
+        # 計時
         self.elapsed += dt
 
+        # 顯示 hint 的時機
         if (not self.hint_shown) and self.elapsed >= self.hint_time:
             self.hint_shown = True
 
+        # 超過時間：直接失敗
         if self.elapsed >= self.time_limit:
             self.done = True
             self.correct = False
@@ -206,32 +211,29 @@ class GuessSongQuiz:
             self._finish_input()
             return
 
-        # ⭐ 新增：只有當滑鼠左鍵有動作時，才更新按鈕
-        mouse_active = input_manager.mouse_down(1) or input_manager.mouse_released(1)
-        if mouse_active:
-            self.submit_button.update(dt)
-            self.giveup_button.update(dt)
-        else:
-            # 確保按鈕在非活動狀態下仍然可以顯示 hover 狀態
-            self.submit_button.update_hover_only() # 假設 Button 類別有這個方法
-            self.giveup_button.update_hover_only()
+        # 按鈕更新（hover + click）
+        self.submit_button.update(dt)
+        self.giveup_button.update(dt)
 
+        # -------------------------------
+        # 文字輸入（重點在這裡）
+        # -------------------------------
+        # ① 這一幀 commit 完成的文字（由 InputManager 收 TEXTINPUT）
+        committed = input_manager.text_input
+        if committed:
+            for ch in committed:
+                if len(self.input_text) < 20:
+                    self.input_text += ch
 
-        # 鍵盤輸入：
-        for e in input_manager.events:
-            if e.type == pg.KEYDOWN:
-                if e.key == pg.K_BACKSPACE:
-                    if not self.editing_text:
-                        self.input_text = self.input_text[:-1]
+        # ② 正在組字中的內容（由 InputManager 收 TEXTEDITING）
+        self.editing_text = input_manager.text_editing
+        self.editing_cursor_pos = input_manager.text_editing_cursor
 
-            elif e.type == pg.TEXTINPUT:
-                if e.text and len(self.input_text) < 20:
-                    self.input_text += e.text
-                    self.editing_text = ""
-                    
-            elif e.type == pg.TEXTEDITING:
-                self.editing_text = e.text
-                self.editing_cursor_pos = e.start
+        # ③ Backspace：如果沒有組字中（editing_text 空），才刪掉最後一個字
+        if input_manager.key_pressed(pg.K_BACKSPACE):
+            if not self.editing_text and self.input_text:
+                self.input_text = self.input_text[:-1]
+
 
     # ------------------------------------------------------------------
     # 畫面：由 BushScene.draw 呼叫

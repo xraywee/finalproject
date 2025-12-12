@@ -49,11 +49,17 @@ class Engine:
             self.render()
 
     def handle_events(self):
-        input_manager._events.clear()
+        # 每一幀一開始先 reset
+        input_manager.reset()
+
+        # 把這一幀的所有事件都丟給 InputManager
         for event in pg.event.get():
             if event.type == pg.QUIT:
                 self.running = False
+
             input_manager.handle_events(event)
+
+
 
     def update(self, dt: float):
         scene_manager.update(dt)
