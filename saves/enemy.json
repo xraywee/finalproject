@@ -1,12 +1,298 @@
 {
-    "monsters": [
-        {
-            "name": "Pikachu",
-            "hp": 85,
-            "max_hp": 100,
-            "level": 25,
-            "sprite_path": "menu_sprites/menusprite1.png",
-            "element": "fire"
-        }
+  "levels": {
+    "1": [
+      {
+        "id": "alice_lv1",
+        "name": "Alice",
+        "level": 1,
+        "element": "water",
+        "max_hp": 24,
+        "attack": 7,
+        "defense": 4,
+        "crit_rate": 0.07,
+        "crit_damage": 1.6,
+        "sprite_path": "sprites/sprite12_idle.png"
+      },
+      {
+        "id": "bob_lv1",
+        "name": "Bob",
+        "level": 1,
+        "element": "fire",
+        "max_hp": 26,
+        "attack": 9,
+        "defense": 5,
+        "crit_rate": 0.07,
+        "crit_damage": 1.5,
+        "sprite_path": "sprites/sprite4.png"
+      },
+      {
+        "id": "carol_lv1",
+        "name": "Carol",
+        "level": 1,
+        "element": "ice",
+        "max_hp": 22,
+        "attack": 8,
+        "defense": 3,
+        "crit_rate": 0.13,
+        "crit_damage": 1.5,
+        "sprite_path": "sprites/sprite1.png"
+      },
+      {
+        "id": "dave_lv1",
+        "name": "Dave",
+        "level": 1,
+        "element": "ice",
+        "max_hp": 32,
+        "attack": 7,
+        "defense": 7,
+        "crit_rate": 0.07,
+        "crit_damage": 1.5,
+        "sprite_path": "sprites/sprite5.png"
+      },
+      {
+        "id": "eve_lv1",
+        "name": "Eve",
+        "level": 1,
+        "element": "water",
+        "max_hp": 23,
+        "attack": 8,
+        "defense": 4,
+        "crit_rate": 0.07,
+        "crit_damage": 1.6,
+        "sprite_path": "sprites/sprite10.png"
+      },
+      {
+        "id": "ivan_lv1",
+        "name": "Ivan",
+        "level": 1,
+        "element": "fire",
+        "max_hp": 30,
+        "attack": 10,
+        "defense": 4,
+        "crit_rate": 0.07,
+        "crit_damage": 1.5,
+        "sprite_path": "sprites/sprite15.png"
+      },
+      {
+        "id": "justin_lv1",
+        "name": "Justin",
+        "level": 1,
+        "element": "fire",
+        "max_hp": 28,
+        "attack": 8,
+        "defense": 5,
+        "crit_rate": 0.07,
+        "crit_damage": 1.5,
+        "sprite_path": "sprites/sprite7.png"
+      },
+      {
+        "id": "marvin_lv1",
+        "name": "Marvin",
+        "level": 1,
+        "element": "ice",
+        "max_hp": 25,
+        "attack": 9,
+        "defense": 4,
+        "crit_rate": 0.13,
+        "crit_damage": 1.5,
+        "sprite_path": "sprites/sprite6.png"
+      }
+    ],
+    "2": [
+      {
+        "id": "alice_lv2",
+        "name": "Alice",
+        "level": 2,
+        "element": "water",
+        "max_hp": 41,
+        "attack": 12,
+        "defense": 7,
+        "crit_rate": 0.11,
+        "crit_damage": 1.7,
+        "sprite_path": "sprites/sprite13.png"
+      },
+      {
+        "id": "bob_lv2",
+        "name": "Bob",
+        "level": 2,
+        "element": "fire",
+        "max_hp": 44,
+        "attack": 15,
+        "defense": 9,
+        "crit_rate": 0.11,
+        "crit_damage": 1.6,
+        "sprite_path": "sprites/sprite4.png"
+      },
+      {
+        "id": "carol_lv2",
+        "name": "Carol",
+        "level": 2,
+        "element": "ice",
+        "max_hp": 37,
+        "attack": 14,
+        "defense": 5,
+        "crit_rate": 0.17,
+        "crit_damage": 1.6,
+        "sprite_path": "sprites/sprite2.png"
+      },
+      {
+        "id": "dave_lv2",
+        "name": "Dave",
+        "level": 2,
+        "element": "ice",
+        "max_hp": 54,
+        "attack": 12,
+        "defense": 12,
+        "crit_rate": 0.11,
+        "crit_damage": 1.6,
+        "sprite_path": "sprites/sprite5.png"
+      },
+      {
+        "id": "eve_lv2",
+        "name": "Eve",
+        "level": 2,
+        "element": "water",
+        "max_hp": 39,
+        "attack": 14,
+        "defense": 7,
+        "crit_rate": 0.11,
+        "crit_damage": 1.7,
+        "sprite_path": "sprites/sprite10.png"
+      },
+      {
+        "id": "ivan_lv2",
+        "name": "Ivan",
+        "level": 2,
+        "element": "fire",
+        "max_hp": 51,
+        "attack": 17,
+        "defense": 7,
+        "crit_rate": 0.11,
+        "crit_damage": 1.6,
+        "sprite_path": "sprites/sprite16.png"
+      },
+      {
+        "id": "justin_lv2",
+        "name": "Justin",
+        "level": 2,
+        "element": "fire",
+        "max_hp": 48,
+        "attack": 13,
+        "defense": 9,
+        "crit_rate": 0.11,
+        "crit_damage": 1.6,
+        "sprite_path": "sprites/sprite8.png"
+      },
+      {
+        "id": "marvin_lv2",
+        "name": "Marvin",
+        "level": 2,
+        "element": "ice",
+        "max_hp": 43,
+        "attack": 15,
+        "defense": 7,
+        "crit_rate": 0.17,
+        "crit_damage": 1.6,
+        "sprite_path": "sprites/sprite6.png"
+      }
+    ],
+    "3": [
+      {
+        "id": "alice_lv3",
+        "name": "Alice",
+        "level": 3,
+        "element": "water",
+        "max_hp": 58,
+        "attack": 17,
+        "defense": 10,
+        "crit_rate": 0.15,
+        "crit_damage": 1.8,
+        "sprite_path": "sprites/sprite14.png"
+      },
+      {
+        "id": "bob_lv3",
+        "name": "Bob",
+        "level": 3,
+        "element": "fire",
+        "max_hp": 62,
+        "attack": 22,
+        "defense": 12,
+        "crit_rate": 0.15,
+        "crit_damage": 1.7,
+        "sprite_path": "sprites/sprite4.png"
+      },
+      {
+        "id": "carol_lv3",
+        "name": "Carol",
+        "level": 3,
+        "element": "ice",
+        "max_hp": 53,
+        "attack": 19,
+        "defense": 7,
+        "crit_rate": 0.21,
+        "crit_damage": 1.7,
+        "sprite_path": "sprites/sprite3.png"
+      },
+      {
+        "id": "dave_lv3",
+        "name": "Dave",
+        "level": 3,
+        "element": "ice",
+        "max_hp": 77,
+        "attack": 17,
+        "defense": 17,
+        "crit_rate": 0.15,
+        "crit_damage": 1.7,
+        "sprite_path": "sprites/sprite5.png"
+      },
+      {
+        "id": "eve_lv3",
+        "name": "Eve",
+        "level": 3,
+        "element": "water",
+        "max_hp": 55,
+        "attack": 20,
+        "defense": 10,
+        "crit_rate": 0.15,
+        "crit_damage": 1.8,
+        "sprite_path": "sprites/sprite10.png"
+      },
+      {
+        "id": "ivan_lv3",
+        "name": "Ivan",
+        "level": 3,
+        "element": "fire",
+        "max_hp": 72,
+        "attack": 24,
+        "defense": 10,
+        "crit_rate": 0.15,
+        "crit_damage": 1.7,
+        "sprite_path": "sprites/sprite16.png"
+      },
+      {
+        "id": "justin_lv3",
+        "name": "Justin",
+        "level": 3,
+        "element": "fire",
+        "max_hp": 68,
+        "attack": 18,
+        "defense": 12,
+        "crit_rate": 0.15,
+        "crit_damage": 1.7,
+        "sprite_path": "sprites/sprite9.png"
+      },
+      {
+        "id": "marvin_lv3",
+        "name": "Marvin",
+        "level": 3,
+        "element": "ice",
+        "max_hp": 60,
+        "attack": 22,
+        "defense": 10,
+        "crit_rate": 0.21,
+        "crit_damage": 1.7,
+        "sprite_path": "sprites/sprite6.png"
+      }
     ]
+  }
 }

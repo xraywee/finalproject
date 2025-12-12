@@ -28,6 +28,30 @@ class Bag:
             "monsters": list(self._monsters_data),
             "items": list(self._items_data)
         }
+    def get_count(self, name: str) -> int:
+        for it in self._items_data:
+            if it.get("name") == name:
+                return int(it.get("count", 0))
+        return 0
+
+    def add_item(self, name: str, delta: int, sprite_path: str | None = None) -> None:
+    # delta 可以是正（增加）或負（扣除）
+        for it in self._items_data:
+            if it.get("name") == name:
+                it["count"] = int(it.get("count", 0)) + delta
+                if sprite_path and not it.get("sprite_path"):
+                    it["sprite_path"] = sprite_path
+                # 不讓變負
+                if it["count"] < 0:
+                    it["count"] = 0
+                return
+        # 找不到就新增（只在 delta > 0 才新增）
+        if delta > 0:
+            self._items_data.append({
+                "name": name,
+                "count": delta,
+                "sprite_path": sprite_path or ""
+            })
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> "Bag":

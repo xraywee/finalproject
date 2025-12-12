@@ -56,35 +56,107 @@ class BushScene(Scene):
         self.anim_time = 0.0
         self.base_icon = None
         self.icon = None
-        self.state = "quiz" # 進入時，確保是 quiz 狀態
+        self.state = "quiz"
         self.quiz_result_msg = ""
 
         # 開始一題新的猜歌題
         self.quiz.start()
+        # ------------------------------------------------------------------
+    # ⭐ Pokeball helpers
+    # ------------------------------------------------------------------
+    def _get_item_count(self, name: str) -> int:
+        bag = self.game_scene.game_manager.bag
+        for it in bag._items_data:
+            if it.get("name") == name:
+                return int(it.get("count", 0))
+        return 0
+
+    def _consume_item(self, name: str, amount: int = 1) -> bool:
+        """扣除背包物品；成功扣到回 True，數量不足回 False"""
+        bag = self.game_scene.game_manager.bag
+        for it in bag._items_data:
+            if it.get("name") == name:
+                c = int(it.get("count", 0))
+                if c < amount:
+                    return False
+                it["count"] = c - amount
+                return True
+        return False
 
     # ------------------------------------------------------------------
     # 抓到怪物邏輯
     # ------------------------------------------------------------------
+    def _get_world_level(self) -> int:
+        gm = getattr(self.game_scene, "game_manager", None)
+        if gm is not None and hasattr(gm, "world_level"):
+            try:
+                # 嘗試從 Game Manager 取得當前世界等級
+                return int(gm.world_level)
+            except Exception:
+                pass
+
+        # fallback: 從 game0.json 讀取世界等級
+        try:
+            with open("saves/game0.json", "r", encoding="utf-8") as f:
+                save = json.load(f)
+            return int(save.get("world_level", 1))
+        except Exception:
+            return 1
+
     def _catch_monster(self) -> None:
-        # 讀取野生怪物池
-        with open("saves/backup.json", "r") as f:
-            data = json.load(f)
+        world_level = self._get_world_level()
 
-        wild_pool = data["bag"]["monsters"]
-        chosen = random.choice(wild_pool)
+        try:
+            # 1. 讀取 enemy.json
+            with open("saves/enemy.json", "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as e:
+            self.state = "result"
+            self.caught = False
+            self.message = f"Failed to load enemy.json: {e}"
+            return
 
+        levels = data.get("levels", {})
+        
+        # 2. 根據 world_level 獲取怪物池 (使用字串鍵值)
+        pool = levels.get(str(world_level)) or levels.get("1") or []
+        
+        if not pool:
+            self.state = "result"
+            self.caught = False
+            self.message = f"No enemies available for World Level {world_level}."
+            return
+
+        # 3. 從怪物池中隨機選擇一隻怪物
+        chosen = random.choice(pool)
+
+        print("[BushScene] world_level =", world_level,
+              "chosen =", chosen.get("id"),
+              "path =", chosen.get("sprite_path"))
+
+        # 4. 結構化怪物數據並添加到背包
         new_mon: Monster = {
             "name": chosen["name"],
-            "hp": random.randint(0, chosen["max_hp"]),
-            "max_hp": chosen["max_hp"],
-            "level": random.randint(1, 100),
-            "sprite_path": chosen["sprite_path"],
-        }
+            # 確保 level 是一個整數
+            "level": int(chosen["level"]), 
+            "max_hp": int(chosen["max_hp"]),
+            # 確保初始 HP 在 1 到 max_hp 之間
+            "hp": random.randint(1, int(chosen["max_hp"])), 
 
-        # 加進玩家背包
+            # 確保屬性存在且類型正確
+            "attack": int(chosen.get("attack", 1)),
+            "defense": int(chosen.get("defense", 0)),
+            "element": chosen.get("element", "neutral"),
+            "crit_rate": float(chosen.get("crit_rate", 0.07)),
+            "crit_damage": float(chosen.get("crit_damage", 1.5)),
+
+            "sprite_path": chosen.get("sprite_path", ""),
+        }
+        
+        # 將新怪物加入背包
+        # 假設 self.game_scene.game_manager.bag 具有 _monsters_data 屬性
         self.game_scene.game_manager.bag._monsters_data.append(new_mon)
 
-        # 切換成結果畫面狀態
         self.caught = True
         self.state = "result"
         name = new_mon["name"]
@@ -92,27 +164,38 @@ class BushScene(Scene):
         self.message_mid = name
         self.message_right = "! ! ! Press SPACE to return."
 
-        # 讀入怪物 icon（做動畫）
         try:
-            self.base_icon = pg.image.load(
-                "assets/images/" + chosen["sprite_path"]
-            ).convert_alpha()
-            self.base_icon = pg.transform.scale(self.base_icon, (96, 96))
-            self.icon = self.base_icon
+            path = new_mon.get("sprite_path", "")
+            # 載入 sprite_path 指定的圖片
+            self.base_icon = pg.image.load(path).convert_alpha() if path else None
+            if self.base_icon:
+                self.base_icon = pg.transform.scale(self.base_icon, (96, 96))
+                self.icon = self.base_icon
         except Exception as e:
             print("[BushScene] failed to load monster icon:", e)
             self.base_icon = None
             self.icon = None
 
         self.anim_time = 0.0
-        
+
     def _handle_quiz_completion(self) -> None:
-        """根據猜歌結果轉換到結果畫面"""
         if self.quiz.correct:
-            # 答對 → 抓到怪物 → 進入 result 畫面
+            # ✅ 猜對後先檢查 Pokeball
+            if self._get_item_count("Pokeball") <= 0:
+                self.state = "result"
+                self.caught = False
+                self.message = "you have no more pokeball, please buy one in the shop to catch more pokemons"
+                return
+
+            # ✅ 有 Pokeball：先扣 1 顆，再抓怪（避免抓到後才發現沒扣到）
+            if not self._consume_item("Pokeball", 1):
+                self.state = "result"
+                self.caught = False
+                self.message = "you have no more pokeball, please buy one in the shop to catch more pokemons"
+                return
+
             self._catch_monster()
         else:
-            # 答錯 / 放棄 / 時間到 → 進入 result 畫面，顯示失敗訊息
             self.state = "result"
             self.caught = False
             self.message = self.quiz.result_message
@@ -123,22 +206,19 @@ class BushScene(Scene):
     # ------------------------------------------------------------------
     @override
     def update(self, dt: float) -> None:
-        # --------- 猜歌中 ---------
         if self.state == "quiz":
             self.quiz.update(dt)
 
             if self.quiz.done:
                 self._handle_quiz_completion()
-                return # 轉換狀態，本幀不再執行 quiz 後續邏輯
+                return
 
-        # --------- 抓到怪物結果畫面 ---------
         elif self.state == "result":
             if self.caught:
                 self.anim_time += dt
                 if self.anim_time > self.ANIM_DURATION:
                     self.anim_time = self.ANIM_DURATION
 
-            # ⭐ 只在 result 狀態下，檢查 SPACE 鍵回 GameScene
             if input_manager.key_pressed(pg.K_SPACE):
                 scene_manager.change_scene("game")
 
@@ -146,10 +226,8 @@ class BushScene(Scene):
     # Draw
     # ------------------------------------------------------------------
     def draw(self, screen: pg.Surface) -> None:
-        # 背景
         self.background.draw(screen)
 
-        # 標題
         title = self.titlefont.render(
             "B u s h  E n c o u n t e r", True, (255, 255, 255)
         )
@@ -158,14 +236,11 @@ class BushScene(Scene):
             (GameSettings.SCREEN_WIDTH // 2 - title.get_width() // 2, 80),
         )
 
-        # 內容
         if self.state == "quiz":
-            # 把畫面的主控權交給 GuessSongQuiz
             self.quiz.draw(screen)
         else:
             self._draw_result(screen)
 
-        # 抓到怪物時的動畫（蓋在上面）
         if self.state == "result" and self.caught and self.base_icon is not None:
             t = self.anim_time
             if t < self.ANIM_DURATION:
@@ -173,8 +248,10 @@ class BushScene(Scene):
                 scale = 1 + math.sin(t * 6) * 0.3
                 anim_icon = pg.transform.rotozoom(self.base_icon, angle, scale)
             else:
-                self.base_icon = pg.transform.scale(self.base_icon, (300, 300))
-                anim_icon = self.base_icon
+                # 這裡的 base_icon 已經在 _catch_monster 中縮放過 (96x96)，
+                # 這裡再縮放一次 (300x300) 應該會影響效能，但為保持視覺效果先保留。
+                # 修正：直接對 anim_icon 進行縮放以避免重複操作 base_icon
+                anim_icon = pg.transform.scale(self.base_icon, (300, 300)) 
 
             rect = anim_icon.get_rect(
                 center=(
@@ -189,12 +266,21 @@ class BushScene(Scene):
     # ------------------------------------------------------------------
     def _draw_result(self, screen: pg.Surface) -> None:
         if self.caught:
+            # 確保訊息有足夠大的背景
+            rect_h = 100 
+            rect_y = GameSettings.SCREEN_HEIGHT - rect_h - 20
+            pg.draw.rect(screen, (255, 255, 255, 180), pg.Rect(0, rect_y, GameSettings.SCREEN_WIDTH, rect_h))
+
+
             surf_left = self.font1.render(self.message_left, True, (0, 0, 0))
             surf_mid = self.font2.render(self.message_mid, True, (155, 0, 0))
             surf_right = self.font1.render(self.message_right, True, (0, 0, 0))
 
-            x = 165
-            y = GameSettings.SCREEN_HEIGHT - 80
+            # 計算總寬度以便居中
+            total_width = surf_left.get_width() + surf_mid.get_width() + surf_right.get_width() + 10 # 10 for spacing
+
+            x = (GameSettings.SCREEN_WIDTH - total_width) // 2
+            y = GameSettings.SCREEN_HEIGHT - 80 # 保持在底部
 
             screen.blit(surf_left, (x, y))
             x += surf_left.get_width()

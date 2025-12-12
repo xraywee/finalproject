@@ -16,6 +16,9 @@ class InputManager:
         self.mouse_pos: tuple[int, int] = (0, 0)
         self.mouse_wheel: int = 0  # +1 / -1
 
+        # ⭐ 這一幀收到的 raw events（你若不用也沒關係，但要存在）
+        self._events: list[pg.event.Event] = []
+
         # ⭐ 文字輸入（這一幀 commit 的字）
         self._text_input: str = ""
         # ⭐ 組字中（注音、未選字）的內容
@@ -23,6 +26,8 @@ class InputManager:
         self._text_editing_cursor: int = 0
 
     def reset(self) -> None:
+        """每一幀一開始呼叫。"""
+        # pressed / released 都是「一幀」的概念
         self._pressed_keys.clear()
         self._released_keys.clear()
         self._pressed_mouse.clear()
@@ -33,8 +38,14 @@ class InputManager:
         self._text_input = ""
         self._text_editing = ""
         self._text_editing_cursor = 0
-        
+
+        # ⭐ 每幀清掉 events
+        self._events.clear()
+
     def handle_events(self, e: pg.event.Event) -> None:
+        # 存起來（可選，但建議保留）
+        self._events.append(e)
+
         if e.type == pg.MOUSEMOTION:
             self.mouse_pos = e.pos
 
@@ -58,13 +69,13 @@ class InputManager:
             self._down_keys.discard(e.key)
             self._released_keys.add(e.key)
 
-        # ⭐ Pygame 的文字輸入事件
+        # ⭐ Pygame 的文字輸入事件（IME）
         elif e.type == pg.TEXTINPUT:
-            # 這一幀 commit 的文字（例如你選好「歌名」的中文字）
+            Logger.debug(f"[IME] TEXTINPUT: {repr(e.text)}")
             self._text_input += e.text
 
         elif e.type == pg.TEXTEDITING:
-            # 組字中的內容（例如注音 ㄅㄆㄇ⋯⋯）
+            Logger.debug(f"[IME] TEXTEDITING: {repr(e.text)} start={getattr(e, 'start', 0)}")
             self._text_editing = e.text
             self._text_editing_cursor = getattr(e, "start", 0)
 
@@ -81,21 +92,25 @@ class InputManager:
     def text_editing_cursor(self) -> int:
         return self._text_editing_cursor
 
-    # --- 原本就有的 ---
+    @property
+    def events(self) -> list[pg.event.Event]:
+        return self._events
+
+    # --- query ---
     def key_down(self, k: Key) -> bool:
         return k in self._down_keys
-        
-    def key_pressed(self, k: Key) -> bool:  
+
+    def key_pressed(self, k: Key) -> bool:
         return k in self._pressed_keys
-        
-    def key_released(self, k: Key) -> bool:  
+
+    def key_released(self, k: Key) -> bool:
         return k in self._released_keys
-        
-    def mouse_down(self, b: MouseBtn) -> bool:     
+
+    def mouse_down(self, b: MouseBtn) -> bool:
         return b in self._down_mouse
-        
-    def mouse_pressed(self, b: MouseBtn) -> bool:     
+
+    def mouse_pressed(self, b: MouseBtn) -> bool:
         return b in self._pressed_mouse
-        
-    def mouse_released(self, b: MouseBtn) -> bool:     
+
+    def mouse_released(self, b: MouseBtn) -> bool:
         return b in self._released_mouse

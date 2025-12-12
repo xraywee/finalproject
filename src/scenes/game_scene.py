@@ -31,6 +31,16 @@ class GameScene(Scene):
     backpack_panel_sprite: Sprite
     backpack_back_button: Button
 
+    # ⭐ [新增] 背包列表相關
+    bp_scroll_y: float
+    BP_SCROLL_SPEED: int = 20
+    BP_CARD_H: int = 80  # 卡片高度
+    BP_CARD_GAP: int = 10 # 卡片間距
+    bp_card_banner: pg.Surface
+    bp_content_rect: pg.Rect
+    bp_monster_hitboxes: list[tuple[int, pg.Rect]]
+    bp_item_hitboxes: list[tuple[int, pg.Rect]]
+
     # UI 按鈕
     settings_button: Button
     bag_button: Button
@@ -111,6 +121,34 @@ class GameScene(Scene):
             self.bp_panel_h,
         )
 
+        # ⭐ [新增] 背包內容區域 & 滾動
+        self.bp_scroll_y = 0.0
+        # 內容區域 (留 40 padding, 100 給 title)
+        self.bp_content_x = self.bp_panel_x + 40
+        self.bp_content_y = self.bp_panel_y + 120
+        self.bp_content_w = self.bp_panel_w - 80
+        self.bp_content_h = self.bp_panel_h - 160
+        self.bp_content_rect = pg.Rect(
+            self.bp_content_x,
+            self.bp_content_y,
+            self.bp_content_w,
+            self.bp_content_h
+        )
+        
+        # 載入卡片背景圖 (使用與 BattleScene 類似的 UI)
+        try:
+            card_banner = pg.image.load("assets/images/UI/raw/cardbanner.png").convert_alpha()
+            self.bp_card_banner = pg.transform.smoothscale(
+                card_banner, (self.bp_content_w, self.BP_CARD_H)
+            )
+        except Exception as e:
+            Logger.error(f"Failed to load card banner for backpack: {e}")
+            self.bp_card_banner = pg.Surface((self.bp_content_w, self.BP_CARD_H))
+            self.bp_card_banner.fill((180, 180, 180)) # Fallback
+
+        self.bp_monster_hitboxes = []
+        self.bp_item_hitboxes = []
+
         # 背包字型
         self.bp_font_title = pg.font.Font("assets/fonts/Pokemon Solid.ttf", 55)
         self.bp_font_texttitle = pg.font.Font("assets/fonts/Minecraft.ttf", 32)
@@ -135,6 +173,8 @@ class GameScene(Scene):
         self.font_title = pg.font.Font("assets/fonts/Pokemon Solid.ttf", 55)
         self.font_text = pg.font.Font("assets/fonts/Minecraft.ttf", 24)
         self.npc_hint_font = pg.font.Font("assets/fonts/Minecraft.ttf", 20)
+        self.world_font = pg.font.Font("assets/fonts/Minecraft.ttf", 22)
+
 
         # ---------- 床回血愛心特效 ----------
         self.heal_effect_timer = 0.0
@@ -243,32 +283,119 @@ class GameScene(Scene):
     def _open_backpack_overlay(self) -> None:
         self.backpack_overlay_visible = True
         self.settings_overlay.close()
+        # ⭐ 重設滾動位置
+        self.bp_scroll_y = 0.0 
+        self._rebuild_backpack_hitboxes()
+
 
     def _close_backpack_overlay(self) -> None:
         self.backpack_overlay_visible = False
 
     # ------------------------------------------------------------------
+    # ⭐ [新增] 圖片裁切方法
+    # ------------------------------------------------------------------
+    def _crop_half(self, img: pg.Surface, side: str) -> pg.Surface:
+        """裁切圖片的左半邊或右半邊。"""
+        w, h = img.get_size()
+        if w <= 1:
+            return img
+        
+        half_w = w // 2
+        
+        if side == "right":
+            # 取右半邊：從 w//2 開始
+            rect = pg.Rect(half_w, 0, w - half_w, h)
+        else: # side == "left"
+            # 取左半邊：從 0 開始，寬度 w//2
+            rect = pg.Rect(0, 0, half_w, h)
+            
+        # 確保返回的是複製的新 Surface
+        return img.subsurface(rect).copy()
+
+    # ------------------------------------------------------------------
     # Icon cache helper（背包用）
     # ------------------------------------------------------------------
-    def _get_icon(self, sprite_path: str, size: tuple[int, int]) -> pg.Surface | None:
+    def _get_icon(self, sprite_path: str, size: tuple[int, int], is_monster: bool = False) -> pg.Surface | None:
+        # 修正路徑以兼容 assets/images/ 前綴
         if not sprite_path:
             return None
-
-        key = f"{sprite_path}|{size[0]}x{size[1]}"
+        
+        # 統一處理路徑
+        path = sprite_path
+        if not path.startswith("assets/images/"):
+            path_parts = path.split("/")
+            if path_parts[0] in ("ingame_ui", "sprites", "UI"):
+                path = "assets/images/" + path
+            elif len(path_parts) == 1 and "." in path:
+                path = "assets/images/sprites/" + path
+            else:
+                path = "assets/images/" + path
+        
+        # Cache key 需要包含是否為怪獸的標記，因為怪獸需要額外裁切
+        key = f"{path}|{size[0]}x{size[1]}|{is_monster}"
         if key in self._icon_cache:
             return self._icon_cache[key]
 
         try:
-            img = pg.image.load("assets/images/" + sprite_path).convert_alpha()
+            img = pg.image.load(path).convert_alpha()
+            
+            # ⭐ 針對怪獸圖片，先裁切左半邊
+            if is_monster:
+                img = self._crop_half(img, "left")
+
+            # 縮放
             img = pg.transform.scale(img, size)
+            
             self._icon_cache[key] = img
             return img
         except Exception as e:
-            Logger.error(f"Failed to load icon {sprite_path}: {e}")
+            Logger.error(f"Failed to load icon {path}: {e}")
+            self._icon_cache[key] = None # type: ignore
             return None
 
     # ------------------------------------------------------------------
-    # 背包 Overlay 畫面
+    # ⭐ [更新] 背包列表碰撞箱與滾動限制
+    # ------------------------------------------------------------------
+    def _rebuild_backpack_hitboxes(self) -> None:
+        self.bp_monster_hitboxes.clear()
+        self.bp_item_hitboxes.clear()
+        bag = self.game_manager.bag
+
+        title_h = self.bp_font_texttitle.get_height() + 10
+        card_step = self.BP_CARD_H + self.BP_CARD_GAP
+
+        # ---------- 計算內容總高度（關鍵：先算出來，滾動才準） ----------
+        monsters_h = title_h + len(bag._monsters_data) * card_step
+        # Monsters 與 Items 中間的間距：有怪才需要 +30
+        gap_between = 30 if bag._monsters_data else 0
+        items_h = title_h + len(bag._items_data) * card_step
+
+        total_content_h = monsters_h + gap_between + items_h
+
+        view_h = self.bp_content_h
+        min_scroll = min(0, view_h - total_content_h)  # 允許往上拉到最底
+        self.bp_scroll_y = max(min_scroll, min(0, self.bp_scroll_y))
+
+        # ---------- 建立 Monsters hitboxes ----------
+        y = self.bp_content_y + self.bp_scroll_y + title_h
+        for idx in range(len(bag._monsters_data)):
+            rect = pg.Rect(self.bp_content_x, y + idx * card_step, self.bp_content_w, self.BP_CARD_H)
+            self.bp_monster_hitboxes.append((idx, rect))
+
+        # ---------- 建立 Items hitboxes ----------
+        if self.bp_monster_hitboxes:
+            item_y0 = self.bp_monster_hitboxes[-1][1].bottom + gap_between + title_h
+        else:
+            item_y0 = self.bp_content_y + self.bp_scroll_y + title_h * 2
+
+        for idx in range(len(bag._items_data)):
+            rect = pg.Rect(self.bp_content_x, item_y0 + idx * card_step, self.bp_content_w, self.BP_CARD_H)
+            self.bp_item_hitboxes.append((idx, rect))
+
+            
+
+    # ------------------------------------------------------------------
+    # 背包 Overlay 畫面 (使用卡片列表)
     # ------------------------------------------------------------------
     def _draw_backpack_overlay(self, screen: pg.Surface) -> None:
         dim = pg.Surface(
@@ -277,62 +404,123 @@ class GameScene(Scene):
         dim.fill((0, 0, 0, 150))
         screen.blit(dim, (0, 0))
 
+        # 面板背景
         pg.draw.rect(screen, (245, 245, 245), self.bp_panel_rect)
         pg.draw.rect(screen, (50, 50, 50), self.bp_panel_rect, 4)
 
+        # 標題
         title = self.bp_font_title.render("B A G", True, (20, 20, 20))
         screen.blit(title, (self.bp_panel_x + 40, self.bp_panel_y + 30))
 
+        # 繪製內容區域邊框 (可選，作為分割線)
+        pg.draw.rect(screen, (150, 150, 150), self.bp_content_rect, 2)
+        
+        # 建立剪裁區域 Surface
+        # 為了性能，我們只在可視範圍內繪製卡片
+        clip_surf = pg.Surface(self.bp_content_rect.size, pg.SRCALPHA)
+        clip_surf_offset = (self.bp_content_rect.x, self.bp_content_rect.y)
+
+
+        # --- Monsters List ---
         bag = self.game_manager.bag
-
-        # Monsters
-        x = self.bp_panel_x + 60
-        y = self.bp_panel_y + 140
-        lh = 50
-
+        
+        # 標題
         title_m = self.bp_font_texttitle.render("Monsters:", True, (20, 20, 20))
-        screen.blit(title_m, (x, y))
+        # 計算相對於 clip_surf 的座標 (即：絕對座標 - clip_surf_offset)
+        title_m_x = self.bp_content_x - clip_surf_offset[0]
+        title_m_y = self.bp_content_y + 10 + self.bp_scroll_y - clip_surf_offset[1]
+        clip_surf.blit(title_m, (title_m_x, title_m_y - 40)) # 標題固定在列表上方
+        
+        
+        for idx, rect in self.bp_monster_hitboxes:
+            # 檢查卡片是否在 clip_surf 的可視範圍內
+            if rect.bottom < self.bp_content_rect.top or rect.top > self.bp_content_rect.bottom:
+                continue
 
-        y += lh
-        for m in bag._monsters_data:
+            m = bag._monsters_data[idx]
+            
+            # 計算相對於 clip_surf 的繪製座標
+            draw_pos = (rect.left - clip_surf_offset[0], rect.top - clip_surf_offset[1])
+            
+            # 繪製卡片背景
+            clip_surf.blit(self.bp_card_banner, draw_pos)
+            pg.draw.rect(clip_surf, (80, 80, 80), (draw_pos[0], draw_pos[1], rect.width, rect.height), 3, border_radius=10)
+
+            # 怪物圖示 (使用 is_monster=True 確保裁切左半邊)
             icon_surf = None
             if m.get("sprite_path"):
-                icon_surf = self._get_icon(m["sprite_path"], (32, 32))
+                icon_surf = self._get_icon(m["sprite_path"], (80,80), is_monster=True)
 
             if icon_surf:
-                screen.blit(icon_surf, (x, y))
-                text_offset_x = x + 40
+                # 放在卡片左側
+                icon_rect = icon_surf.get_rect(center=(draw_pos[0] + 50, draw_pos[1] + rect.height // 2))
+                clip_surf.blit(icon_surf, icon_rect.topleft)
+                text_offset_x = draw_pos[0] + 100
             else:
-                text_offset_x = x
+                text_offset_x = draw_pos[0] + 20
 
-            line = f"{m['name']}  Lv.{m['level']}  HP {m['hp']}/{m['max_hp']}"
-            s = self.bp_font_text.render(line, True, (30, 30, 30))
-            screen.blit(s, (text_offset_x, y))
-            y += 40
-
-        # Items
-        x = self.bp_panel_x + self.bp_panel_w // 2 + 40
-        y = self.bp_panel_y + 140
-
+            # 怪物名稱 + 等級
+            line1 = f"{m['name']}  Lv.{m['level']}"
+            s1 = self.bp_font_texttitle.render(line1, True, (0, 0, 0))
+            clip_surf.blit(s1, (text_offset_x + 10, draw_pos[1] + 8))
+            
+            # HP + 屬性
+            line2 = f"HP {m['hp']}/{m['max_hp']}   Element: {m['element'].capitalize()}"
+            s2 = self.bp_font_text.render(line2, True, (40, 40, 40))
+            clip_surf.blit(s2, (text_offset_x + 10, draw_pos[1] + 45))
+            
+            
+        # --- Items List ---
+        
+        # 標題 (Item 區)
+        if self.bp_monster_hitboxes:
+            # 物品列表標題跟隨在最後一個怪獸卡片下方
+            title_i_y_abs = self.bp_monster_hitboxes[-1][1].bottom + 30
+        else:
+            # 如果沒有怪獸，物品列表標題在內容區域最上方
+            title_i_y_abs = self.bp_content_y + 10 + self.bp_scroll_y
+            
+        title_i_y_clip = title_i_y_abs - clip_surf_offset[1]
+        
         title_i = self.bp_font_texttitle.render("Items:", True, (20, 20, 20))
-        screen.blit(title_i, (x, y))
+        clip_surf.blit(title_i, (self.bp_content_x - clip_surf_offset[0], title_i_y_clip))
+        
+        
+        for idx, rect in self.bp_item_hitboxes:
+            # 檢查卡片是否在 clip_surf 的可視範圍內
+            if rect.bottom < self.bp_content_rect.top or rect.top > self.bp_content_rect.bottom:
+                continue
+                
+            it = bag._items_data[idx]
 
-        y += lh
-        for it in bag._items_data:
+            # 計算相對於 clip_surf 的繪製座標
+            draw_pos = (rect.left - clip_surf_offset[0], rect.top - clip_surf_offset[1])
+
+            # 繪製卡片背景
+            clip_surf.blit(self.bp_card_banner, draw_pos)
+            pg.draw.rect(clip_surf, (80, 80, 80), (draw_pos[0], draw_pos[1], rect.width, rect.height), 3, border_radius=10)
+
+            # 物品圖示 (is_monster=False)
             icon_surf = None
             if it.get("sprite_path"):
-                icon_surf = self._get_icon(it["sprite_path"], (32, 32))
+                icon_surf = self._get_icon(it["sprite_path"], (48, 48), is_monster=False)
 
             if icon_surf:
-                screen.blit(icon_surf, (x, y))
-                text_offset_x = x + 40
+                icon_rect = icon_surf.get_rect(center=(draw_pos[0] + 50, draw_pos[1] + rect.height // 2))
+                clip_surf.blit(icon_surf, icon_rect.topleft)
+                text_offset_x = draw_pos[0] + 100
             else:
-                text_offset_x = x
-
+                text_offset_x = draw_pos[0] + 20
+                
+            # 物品名稱 + 數量
             line = f"{it['name']}  x{it['count']}"
-            s = self.bp_font_text.render(line, True, (30, 30, 30))
-            screen.blit(s, (text_offset_x, y))
-            y += 40
+            s = self.bp_font_texttitle.render(line, True, (0, 0, 0))
+            clip_surf.blit(s, (text_offset_x+10, draw_pos[1] + 25))
+
+
+        # 將剪裁後的 Surface 畫到主螢幕上
+        screen.blit(clip_surf, self.bp_content_rect.topleft)
+
 
     # ------------------------------------------------------------------
     # 商店 NPC 提示 & 開啟檢查
@@ -618,6 +806,13 @@ class GameScene(Scene):
 
         # 2. 背包 overlay
         if self.backpack_overlay_visible:
+            
+            # 處理滾動輸入
+            if input_manager.mouse_wheel != 0:
+                self.bp_scroll_y += input_manager.mouse_wheel * self.BP_SCROLL_SPEED
+                # 重新計算 hitboxes 並應用滾動限制
+                self._rebuild_backpack_hitboxes()
+
             self.backpack_back_button.update(dt)
             return
 
@@ -772,3 +967,28 @@ class GameScene(Scene):
         # 13. 設定 overlay（最後畫在最上層）
         if self.settings_overlay.visible:
             self.settings_overlay.draw(screen)
+        # ===============================
+        # World Level UI（左下角）
+        # ===============================
+        gm = self.game_manager
+        world_level = getattr(gm, "world_level", 1)
+
+        wl_text = self.world_font.render(
+            f"World Level: {world_level}",
+            True,
+            (255, 255, 255)
+        )
+
+        # 左下角留一點 padding
+        x = 20
+        y = GameSettings.SCREEN_HEIGHT - wl_text.get_height() - 20
+
+        # 可選：畫半透明底
+        bg = pg.Surface(
+            (wl_text.get_width() + 16, wl_text.get_height() + 10),
+            pg.SRCALPHA
+        )
+        bg.fill((0, 0, 0, 140))
+        screen.blit(bg, (x - 8, y - 5))
+
+        screen.blit(wl_text, (x, y))

@@ -32,6 +32,9 @@ class GameManager:
     in_battle: bool
     current_enemy: "EnemyTrainer | None"
 
+    # ⭐ 世界等級（1~3，可調整且存檔）
+    world_level: int
+
     def __init__(
         self,
         maps: dict[str, "Map"],
@@ -58,6 +61,11 @@ class GameManager:
         self.in_battle = False          # 是否正在 battle_scene 中
         self.current_enemy = None       # 本場戰鬥對應的 EnemyTrainer
 
+        # ⭐ 世界等級（預設 1）
+        self.world_level = 1
+        self.current_enemy_data = None   # type: ignore
+
+
     # ---------------------------------------------------------
     # Map / Trainers
     # ---------------------------------------------------------
@@ -78,8 +86,8 @@ class GameManager:
             return
 
         if self.player and target == "map.tmx":
-            source_key = self.current_map_key        
-            overworld = self.maps[target]         
+            source_key = self.current_map_key
+            overworld = self.maps[target]
             spawn_pos = None
 
             for tel in getattr(overworld, "teleporters", []):
@@ -87,7 +95,7 @@ class GameManager:
                     if tel.destination == source_key:
                         spawn_pos = Position(
                             tel.pos.x,
-                            tel.pos.y + GameSettings.TILE_SIZE  
+                            tel.pos.y + GameSettings.TILE_SIZE
                         )
                         break
                 except AttributeError:
@@ -156,11 +164,12 @@ class GameManager:
                 for t in trainers
             ]
 
-            # Map.from_dict 會用 entry["path"] 來辨識是哪一張地圖，
-            # 所以原本的 to_dict() 裡應該已經有放 "path" 了。
             maps_data.append(entry)
 
         return {
+            # ⭐ 世界等級存檔
+            "world_level": int(getattr(self, "world_level", 1)),
+
             "current_map": self.current_map_key,
             "map": maps_data,
             "player": self.player.to_dict()
@@ -204,10 +213,13 @@ class GameManager:
         for entry in maps_data:
             map_path = entry["path"]
             maps[map_path] = Map.from_dict(entry)
-            trainers[map_path] = []  # 先建空 list，等一下再填 enemy_trainers
+            trainers[map_path] = []
 
         # 初始化 GameManager（先沒有 player / bag，之後再補）
         gm = cls(maps, data["current_map"], None, trainers, bag=None)
+
+        # ⭐ 讀入世界等級（預設 1）
+        gm.world_level = int(data.get("world_level", 1))
 
         Logger.info("Loading enemy trainers")
         for m in data["map"]:

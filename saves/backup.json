@@ -1,4 +1,6 @@
 {
+  "world_level": 1,
+
   "map": [
     {
       "path": "map.tmx",
@@ -37,15 +39,60 @@
   },
   "bag": {
     "monsters": [
-      { "name": "Pikachu",   "hp": 85,  "max_hp": 100, "level": 25, "sprite_path": "menu_sprites/menusprite1.png" },
-      { "name": "Charizard", "hp": 150, "max_hp": 200, "level": 36, "sprite_path": "menu_sprites/menusprite2.png" },
-      { "name": "Blastoise", "hp": 120, "max_hp": 180, "level": 32, "sprite_path": "menu_sprites/menusprite3.png" },
-      { "name": "Venusaur",  "hp": 90,  "max_hp": 160, "level": 30, "sprite_path": "menu_sprites/menusprite4.png" },
-      { "name": "Gengar",    "hp": 110, "max_hp": 140, "level": 28, "sprite_path": "menu_sprites/menusprite5.png" },
-      { "name": "Dragonite", "hp": 180, "max_hp": 220, "level": 40, "sprite_path": "menu_sprites/menusprite6.png" }
-    ],
+  {
+    "name": "Alice",
+    "hp": 20,
+    "max_hp": 24,
+    "level": 1,
+    "attack": 7,
+    "defense": 4,
+    "element": "water",
+    "crit_rate": 0.07,
+    "crit_damage": 1.6,
+    "sprite_path": "sprites/sprite12.png"
+  },
+  {
+    "name": "Bob",
+    "hp": 22,
+    "max_hp": 26,
+    "level": 1,
+    "attack": 9,
+    "defense": 5,
+    "element": "fire",
+    "crit_rate": 0.07,
+    "crit_damage": 1.5,
+    "sprite_path": "sprites/sprite4.png"
+  },
+  {
+    "name": "Carol",
+    "hp": 18,
+    "max_hp": 22,
+    "level": 1,
+    "attack": 8,
+    "defense": 3,
+    "element": "ice",
+    "crit_rate": 0.13,
+    "crit_damage": 1.5,
+    "sprite_path": "sprites/sprite1.png"
+  }
+]
+,
     "items": [
-      { "name": "Potion",      "count": 5,  "sprite_path": "ingame_ui/potion.png" },
+      {
+        "name": "Heal_Potion",
+        "count": 5,
+        "sprite_path": "ingame_ui/potion.png"
+      },
+      {
+        "name": "Strength_Potion",
+        "count": 2,
+        "sprite_path": "ingame_ui/potion.png"
+      },
+      {
+        "name": "Defense_Potion",
+        "count": 1,
+        "sprite_path": "ingame_ui/potion.png"
+      },
       { "name": "Coins",       "count": 3,  "sprite_path": "ingame_ui/coin.png" },
       { "name": "Pokeball",    "count": 10, "sprite_path": "ingame_ui/ball.png" }
     ]
