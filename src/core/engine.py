@@ -8,6 +8,7 @@ from src.scenes.game_scene import GameScene
 from src.scenes.setting_scene import settingScene
 from src.scenes.battle_scene import BattleScene
 from src.scenes.bush_scene import BushScene
+from src.scenes.evolve_scene import EvolveScene
 
 class Engine:
 
@@ -31,6 +32,7 @@ class Engine:
         scene_manager.register_scene("setting", settingScene())
         scene_manager.register_scene("battle", BattleScene())
         scene_manager.register_scene("bush", BushScene())
+        scene_manager.register_scene("evolve", EvolveScene())
 
 
         '''

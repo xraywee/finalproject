@@ -1,6 +1,6 @@
 {
   "world_level": 1,
-  "current_map": "map.tmx",
+  "current_map": "room.tmx",
   "map": [
     {
       "path": "map.tmx",
@@ -22,36 +22,36 @@
       },
       "enemy_trainers": [
         {
-          "x": 39.0,
-          "y": 28.0,
+          "x": 46.0,
+          "y": 18.0,
           "classification": "stationary",
           "facing": "DOWN",
           "max_tiles": 2
         },
         {
-          "x": 58.0,
-          "y": 30.0,
+          "x": 29.0,
+          "y": 24.0,
           "classification": "stationary",
           "facing": "UP",
           "max_tiles": 2
         },
         {
-          "x": 52.0,
-          "y": 29.0,
+          "x": 18.0,
+          "y": 7.0,
           "classification": "stationary",
           "facing": "UP",
           "max_tiles": 2
         },
         {
-          "x": 17.0,
-          "y": 10.0,
+          "x": 36.0,
+          "y": 7.0,
           "classification": "stationary",
           "facing": "DOWN",
           "max_tiles": 3
         },
         {
-          "x": 40.0,
-          "y": 23.0,
+          "x": 38.0,
+          "y": 30.0,
           "classification": "stationary",
           "facing": "DOWN",
           "max_tiles": 3
@@ -108,15 +108,15 @@
         }
       ],
       "player": {
-        "x": 31.0,
-        "y": 8.0
+        "x": 13.0,
+        "y": 19.0
       },
       "enemy_trainers": []
     }
   ],
   "player": {
-    "x": 10.0,
-    "y": 26.542050506338825
+    "x": 13.07714156642542,
+    "y": 19.141880938411873
   },
   "bag": {
     "monsters": [
@@ -199,7 +199,7 @@
       },
       {
         "name": "Coins",
-        "count": 3,
+        "count": 100,
         "sprite_path": "ingame_ui/coin.png"
       },
       {
@@ -209,7 +209,7 @@
       },
       {
         "name": "fire_shard",
-        "count": 0,
+        "count": 10,
         "sprite_path": "FX/fire_ball.png"
       },
       {

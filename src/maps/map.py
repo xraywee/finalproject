@@ -3,6 +3,7 @@ import pytmx
 
 from src.utils import load_tmx, Position, GameSettings, PositionCamera, Teleport
 
+
 class Map:
     # Map Properties
     path_name: str
@@ -13,7 +14,6 @@ class Map:
     # Rendering Properties
     _surface: pg.Surface
     _collision_map: list[pg.Rect]
-    
 
     def __init__(self, path: str, tp: list[Teleport], spawn: Position):
         self.path_name = path
@@ -33,8 +33,10 @@ class Map:
         self._bush_rects = self._create_bush_rects()
         # Bed layer
         self._bed_rects = self._create_bed_rects()
+        # Battlefield layer
         self._battlefield_rects = self._create_battlefield_rects()
-
+        # ✅ Evolve layer (新增)
+        self._evolve_rects = self._create_evolve_rects()
 
     def _create_bush_rects(self) -> list[pg.Rect]:
         """從 tmx 裡找名字包含 'bush' 的 layer（PokemonBush），做成 rect 陣列"""
@@ -82,6 +84,31 @@ class Map:
         """直接回傳初始化時做好的床格子 rects"""
         return self._bed_rects
 
+    # ✅ Evolve layer（新增，風格完全照 bed/bush）
+    def _create_evolve_rects(self) -> list[pg.Rect]:
+        """
+        從 tmx 裡抓名字剛好叫 'Evolve' 的 tile layer，
+        把有貼圖的格子轉成 rect。
+        """
+        rects: list[pg.Rect] = []
+
+        for layer in self.tmxdata.visible_layers:
+            if isinstance(layer, pytmx.TiledTileLayer) and layer.name.lower() == "evolve":
+                for x, y, gid in layer:
+                    if gid != 0:
+                        rects.append(pg.Rect(
+                            x * GameSettings.TILE_SIZE,
+                            y * GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                        ))
+
+        print(f"[DEBUG] evolve rects ({self.path_name}) =", [(r.x//GameSettings.TILE_SIZE, r.y//GameSettings.TILE_SIZE) for r in rects])
+        return rects
+
+    def get_evolve_rects(self) -> list[pg.Rect]:
+        return self._evolve_rects
+
     def _create_battlefield_rects(self) -> list[pg.Rect]:
         """
         從 tmx 裡抓「名字包含 battlefield 的 tile layer」作為敵人可重生區域。
@@ -109,12 +136,12 @@ class Map:
 
     def draw(self, screen: pg.Surface, camera: PositionCamera):
         screen.blit(self._surface, camera.transform_position(Position(0, 0)))
-        
+
         # Draw the hitboxes collision map
         if GameSettings.DRAW_HITBOXES:
             for rect in self._collision_map:
                 pg.draw.rect(screen, (255, 0, 0), camera.transform_rect(rect), 1)
-        
+
     def check_collision(self, rect: pg.Rect) -> bool:
         '''
         [TODO HACKATHON 4]
@@ -125,22 +152,8 @@ class Map:
             if rect.colliderect(r):
                 return True
         return False
-        
-    # def check_teleport(self, pos: Position) -> Teleport | None:
-    #     '''[TODO HACKATHON 6] 
-    #     Teleportation: Player can enter a building by walking into certain tiles defined inside saves/*.json, and the map will be changed
-    #     Hint: Maybe there is an way to switch the map using something from src/core/managers/game_manager.py called switch_... 
-    #     '''
-    #     player_rect = pg.Rect(
-    #         int(pos.x),
-    #         int(pos.y),
-    #         GameSettings.TILE_SIZE,
-    #         GameSettings.TILE_SIZE
-    #     )
 
-    #     return None
     def check_teleport(self, pos: Position) -> Teleport | None:
-
         player = pg.Rect(int(pos.x), int(pos.y), GameSettings.TILE_SIZE, GameSettings.TILE_SIZE)
 
         for tel in self.teleporters:
@@ -150,14 +163,13 @@ class Map:
 
         return None
 
-
     def _render_all_layers(self, target: pg.Surface) -> None:
         for layer in self.tmxdata.visible_layers:
             if isinstance(layer, pytmx.TiledTileLayer):
                 self._render_tile_layer(target, layer)
             # elif isinstance(layer, pytmx.TiledImageLayer) and layer.image:
             #     target.blit(layer.image, (layer.x or 0, layer.y or 0))
- 
+
     def _render_tile_layer(self, target: pg.Surface, layer: pytmx.TiledTileLayer) -> None:
         for x, y, gid in layer:
             if gid == 0:
@@ -168,19 +180,13 @@ class Map:
 
             image = pg.transform.scale(image, (GameSettings.TILE_SIZE, GameSettings.TILE_SIZE))
             target.blit(image, (x * GameSettings.TILE_SIZE, y * GameSettings.TILE_SIZE))
-    
+
     def _create_collision_map(self) -> list[pg.Rect]:
         rects = []
         for layer in self.tmxdata.visible_layers:
             if isinstance(layer, pytmx.TiledTileLayer) and ("collision" in layer.name.lower() or "house" in layer.name.lower()):
                 for x, y, gid in layer:
                     if gid != 0:
-                        '''
-                        [TODO HACKATHON 4]
-                        rects.append(pg.Rect(...))
-                        Append the collision rectangle to the rects[] array
-                        Remember scale the rectangle with the TILE_SIZE from settings
-                        '''
                         rects.append(pg.Rect(
                             x * GameSettings.TILE_SIZE,
                             y * GameSettings.TILE_SIZE,

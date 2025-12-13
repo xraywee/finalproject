@@ -580,6 +580,84 @@ class GameScene(Scene):
             self.settings_overlay.close()
 
     # ------------------------------------------------------------------
+    # ⭐ Evolve 區塊：提示 & 進入（Press E to get in）
+    # ------------------------------------------------------------------
+    def _get_nearest_evolve_rect(self) -> pg.Rect | None:
+        """
+        從 current_map.get_evolve_rects() 找出玩家附近最近的一格 evolve rect。
+        - 不存在方法或沒有 rects 就回 None（不會炸）
+        - 距離判定用 Tile*4，跟 shop 一致
+        """
+        if not self.game_manager.player:
+            return None
+        if self.game_manager.current_map.path_name != "room.tmx":
+            return None
+
+        get_rects = getattr(self.game_manager.current_map, "get_evolve_rects", None)
+        if not callable(get_rects):
+            return None
+
+        rects = get_rects()
+        if not rects:
+            return None
+
+        px = self.game_manager.player.position.x
+        py = self.game_manager.player.position.y
+
+        max_dist = GameSettings.TILE_SIZE * 4
+        max_d2 = max_dist * max_dist
+
+        best: pg.Rect | None = None
+        best_d2: float = 1e18
+
+        for r in rects:
+            cx, cy = r.centerx, r.centery
+            dx = cx - px
+            dy = cy - py
+            d2 = dx * dx + dy * dy
+            if d2 <= max_d2 and d2 < best_d2:
+                best = r
+                best_d2 = d2
+
+        return best
+
+    def _draw_evolve_hint(self, screen: pg.Surface, camera: PositionCamera) -> None:
+        r = self._get_nearest_evolve_rect()
+        if not r:
+            return
+
+        # 以 evolve 區塊的「上方」當提示位置
+        hint_world_pos = Position(r.centerx, r.top)
+        hint_screen_pos = camera.transform_position_as_position(hint_world_pos)
+
+        text = "Press E to get in"
+        text_surf = self.npc_hint_font.render(text, True, (255, 255, 255))
+
+        text_rect = text_surf.get_rect()
+        text_rect.midbottom = (
+            hint_screen_pos.x,
+            hint_screen_pos.y - 8,
+        )
+
+        bg_rect = text_rect.inflate(10, 6)
+        bg_surf = pg.Surface(bg_rect.size, pg.SRCALPHA)
+        bg_surf.fill((0, 0, 0, 150))
+        screen.blit(bg_surf, bg_rect.topleft)
+        screen.blit(text_surf, text_rect.topleft)
+
+    def _check_evolve_open(self) -> None:
+        r = self._get_nearest_evolve_rect()
+        if not r:
+            return
+
+        if input_manager.key_pressed(pg.K_e):
+            # 跟 shop 一樣，進入前先關掉其他 overlay
+            self.backpack_overlay_visible = False
+            self.settings_overlay.close()
+            # 直接切 scene
+            scene_manager.change_scene("evolve")
+
+    # ------------------------------------------------------------------
     # 草叢觸發 BushScene（隨機 encounter）
     # ------------------------------------------------------------------
     def _check_bush_interaction(self) -> None:
@@ -857,10 +935,11 @@ class GameScene(Scene):
                 self.game_manager.current_map.path_name,
             )
 
-        # Bed / Bush / Shop / Enemy battle & respawn
+        # Bed / Bush / Shop / Evolve / Enemy battle & respawn
         self._check_bed_heal()
         self._check_bush_interaction()
         self._check_shop_open()
+        self._check_evolve_open()
         self._check_enemy_battle_trigger()
         self._update_enemy_respawn()
 
@@ -896,6 +975,10 @@ class GameScene(Scene):
         if self.shop_npc and self.game_manager.current_map.path_name == "room.tmx":
             self.shop_npc.draw(screen, camera)
             self._draw_shop_hint(screen, camera)
+
+        # 4.5 Evolve hint（在 room.tmx 才顯示）
+        if self.game_manager.current_map.path_name == "room.tmx":
+            self._draw_evolve_hint(screen, camera)
 
         # 5. 床回血特效
         if self.heal_effect_timer > 0 and self.game_manager.player:
