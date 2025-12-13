@@ -3,7 +3,11 @@ from __future__ import annotations
 import json
 import random
 import pygame as pg
-from typing import override
+from typing import override, Any, TYPE_CHECKING
+
+# 引入 TYPE_CHECKING 以便在需要時獲取 Bag 的類型
+if TYPE_CHECKING:
+    from src.data.bag import Bag
 
 from src.scenes.scene import Scene
 from src.core.services import scene_manager, input_manager
@@ -11,19 +15,15 @@ from src.utils import GameSettings
 
 
 class ImageButton:
-    # ✅ 增加 size 參數，並設定一個合理的預設值 (例如 (160, 80))
     def __init__(self, img: str, hover: str, center: tuple[int, int], size: tuple[int, int] = (160, 80)):
         
-        # 載入原始圖片
         original_img = pg.image.load(img).convert_alpha()
         original_hover = pg.image.load(hover).convert_alpha()
         
-        # 進行縮放
         self.img = pg.transform.scale(original_img, size)
         self.hover = pg.transform.scale(original_hover, size)
         
-        # 按鈕的碰撞箱和繪製區域取決於縮放後的尺寸
-        self.rect = self.img.get_rect(center=center) 
+        self.rect = self.img.get_rect(center=center)  
         self.is_hover = False
 
     def update(self) -> None:
@@ -39,7 +39,7 @@ class ImageButton:
 class BattleScene(Scene):
     def __init__(self) -> None:
         super().__init__()
-        # 1. 設置寬高 (這必須是第一步)
+        
         self.SW = GameSettings.SCREEN_WIDTH
         self.SH = GameSettings.SCREEN_HEIGHT
         
@@ -47,36 +47,34 @@ class BattleScene(Scene):
         self.font_big = pg.font.Font("assets/fonts/Minecraft.ttf", 34)
         self.titlefont = pg.font.Font("assets/fonts/Pokemon Solid.ttf", 56)
 
-        # ✅ 你最新路徑
         self.bg_choose = pg.image.load("assets/images/backgrounds/background_choose.png").convert()
-        # 修正背景縮放
         self.bg_choose = pg.transform.scale(self.bg_choose, (self.SW, self.SH))
-        
         self.bg_battle = pg.image.load("assets/images/backgrounds/background_battle.png").convert()
-        # 修正背景縮放
         self.bg_battle = pg.transform.scale(self.bg_battle, (self.SW, self.SH))
 
         self.card_banner = pg.image.load("assets/images/UI/raw/cardbanner.png").convert_alpha()
-
         self.btn_img = "assets/images/UI/but.png"
         self.btn_hover = "assets/images/UI/but_hover.png"
-
         self._img_cache: dict[str, pg.Surface] = {}
 
         self.state = "choose"
-
         self.game_scene = None
         self.gm = None
 
         self.player_team: list[dict] = []
         self.selected_index: int = -1
 
-        # --- [新增] 藥水選擇頁 ---
         self.potion_items: list[dict] = []
         self.selected_potion_index: int = -1
         self.potion_scroll_y = 0
         self.potion_hitboxes: list[tuple[int, pg.Rect]] = []
         self.chosen_potion: dict | None = None
+        # Potion effects for this battle (applied via 'Use' button on choose_potion screen)
+        self.potion_atk_bonus: int = 0
+        self.potion_def_reduction: int = 0
+        self._strength_potion_used: bool = False
+        self._defense_potion_used: bool = False
+
 
         self.scroll_y = 0
         self.scroll_speed = 20
@@ -107,27 +105,28 @@ class BattleScene(Scene):
             self.CHAT_H
         )
         
-        # 修正：定義 BTN_ROW_H 和 btn_row_top 必須在按鈕實例化之前
         self.BTN_ROW_H = 80
         self.btn_row_top = self.chat_rect.top - self.BTN_ROW_H
         
-        BUTTON_SIZE = (170, 50) 
-        
-        # 修正：BTN_CENTER_Y 必須在 self.btn_row_top 定義之後計算
-        BTN_CENTER_Y = self.btn_row_top + self.BTN_ROW_H // 2 # 使用 BTN_ROW_H//2 確保在中間
+        BUTTON_SIZE = (170, 50)  
+        BTN_CENTER_Y = self.btn_row_top + self.BTN_ROW_H // 2  
         
         self.btn_back = ImageButton(self.btn_img, self.btn_hover, 
-                                    (160, BTN_CENTER_Y), 
-                                    size=BUTTON_SIZE)
+                                     (160, BTN_CENTER_Y), 
+                                     size=BUTTON_SIZE)
         
         self.btn_confirm = ImageButton(self.btn_img, self.btn_hover, 
                                        (self.SW - 160, BTN_CENTER_Y), 
+                                       size=BUTTON_SIZE)
+
+        self.btn_use = ImageButton(self.btn_img, self.btn_hover,
+                                       (self.SW // 2, BTN_CENTER_Y),
                                        size=BUTTON_SIZE)
     
         BATTLE_BTN_SIZE = (150, 60)
 
         self.list_view_top = 200
-        self.list_view_bottom = self.btn_row_top - 12 # 使用修正後的 self.btn_row_top
+        self.list_view_bottom = self.btn_row_top - 12 
 
         self.CARD_H = 120
         self.CARD_GAP = 14
@@ -138,27 +137,35 @@ class BattleScene(Scene):
         self.btn_attack = ImageButton(self.btn_img, self.btn_hover, 
                                       (self.SW - 170, self.SH - 310), 
                                       size=BATTLE_BTN_SIZE)
-                                      
+                                          
         self.btn_run = ImageButton(self.btn_img, self.btn_hover, 
-                                   (self.SW - 170, self.SH - 230), 
-                                   size=BATTLE_BTN_SIZE)
-                                   
+                                       (self.SW - 170, self.SH - 230), 
+                                       size=BATTLE_BTN_SIZE)
+                                       
         self.btn_continue = ImageButton(self.btn_img, self.btn_hover, 
-                                        (self.SW - 170, self.SH - 270), 
-                                        size=BATTLE_BTN_SIZE)
+                                         (self.SW - 170, self.SH - 270), 
+                                         size=BATTLE_BTN_SIZE)
         
-        # ⭐ [新增] 特效追蹤變數
-        self.fx_active = False # 是否有正在播放的特效
-        self.fx_type = ""      # 特效類型 ("snow", "fire", "water")
-        self.fx_timer = 0.0    # 特效播放計時器
-        self.fx_duration = 0.5 # 特效持續時間 (0.5秒)
-        self.fx_start_pos: tuple[int, int] = (0, 0) # 特效起始座標
-        self.fx_target_pos: tuple[int, int] = (0, 0) # 特效目標座標
+        self.fx_active = False  
+        self.fx_type = ""      
+        self.fx_timer = 0.0    
+        self.fx_duration = 0.5 
+        self.fx_start_pos: tuple[int, int] = (0, 0)  
+        self.fx_target_pos: tuple[int, int] = (0, 0)  
         
         self.log: list[str] = []
+        
+        self.loot: dict[str, int] = {}  
+        self.loot_active = False        
+        # 戰利品疊加層顯示時間設置為 3.0 秒
+        self.loot_timer = 0.0          
+        self.loot_duration = 3.0       
+        self.LOOT_POS = (self.SW // 2, self.SH // 2)  
+
 
     @override
     def enter(self) -> None:
+        # 這裡需要條件式導入，因為 GameScene 依賴 GameManager，而 BattleScene 通過 SceneManager 引用 GameScene
         from src.scenes.game_scene import GameScene
         
         self.game_scene: GameScene = scene_manager._scenes["game"]
@@ -181,52 +188,52 @@ class BattleScene(Scene):
         self.p_anim = "idle"
         self.e_anim = "idle"
         self.anim_timer = 0.0
+        
+        self.loot.clear()
+        self.loot_active = False
+        self.fx_active = False
+        self.loot_timer = 0.0 # 進入戰鬥時重置計時器
 
         self.log = ["Choose your monster (mouse wheel scroll, click card)."]
         self._rebuild_hitboxes()
 
-        # --- [新增] 讀取背包藥水（從 bag items 篩出 *_Potion） ---
+        for mon in self.player_team:
+            mon["status_skip_next_turn"] = False  
+            mon["status_atk_debuff"] = 0        
+
+        # 重新載入藥水列表，確保狀態最新
         self.potion_items = self._get_potion_items()
         self.selected_potion_index = -1
         self.potion_scroll_y = 0
         self.potion_hitboxes = []
         self.chosen_potion = None
-        
-        # V3: [新增] 狀態屬性初始化（確保所有怪獸在重新進入戰鬥時狀態清除）
-        for mon in self.player_team:
-            # 是否跳過下一回合
-            mon["status_skip_next_turn"] = False 
-            # 攻擊力減益數值 (e.g., -1)
-            mon["status_atk_debuff"] = 0        
-        # V3: [結束新增]
 
+
+        # reset potion effects for this battle
+        self.potion_atk_bonus = 0
+        self.potion_def_reduction = 0
+        self._strength_potion_used = False
+        self._defense_potion_used = False
 
     # ------------------------
-    # ✅ 路徑正規化：你 JSON 寫 sprites/... 或 sprite1.png 都能跑
+    # 實用工具方法
     # ------------------------
     def _normalize_sprite_path(self, p: str) -> str:
         if not p:
             return ""
 
         p = p.replace("\\", "/")
-
-        # 已經是完整 assets/... 就不動
+        if p.startswith("FX/"):
+            return "assets/images/" + p
+            
         if p.startswith("assets/"):
             return p
-
-        # ingame_ui/xxx.png -> assets/images/ingame_ui/xxx.png
         if p.startswith("ingame_ui/"):
             return "assets/images/" + p
-
-        # sprites/xxx.png -> assets/images/sprites/xxx.png
         if p.startswith("sprites/"):
             return "assets/images/" + p
-
-        # sprite1.png -> assets/images/sprites/sprite1.png
         if "/" not in p:
             return "assets/images/sprites/" + p
-
-        # 其他相對路徑：保守直接回傳
         return p
 
     def _push_log(self, t: str) -> None:
@@ -235,235 +242,28 @@ class BattleScene(Scene):
 
     def _get_world_level(self) -> int:
         return int(getattr(self.gm, "world_level", 1))
-
-
-    # --- [新增] 取得背包中的藥水清單 ---
-    def _get_potion_items(self) -> list[dict]:
-        """從 gm.bag 取出 items，篩出 name 結尾為 _Potion 的道具。"""
-        if not self.gm or not getattr(self.gm, "bag", None):
-            return []
-        bag = self.gm.bag
-
-        items = []
-        # 嘗試從所有可能的屬性中獲取物品列表
-        for key in ("_items_data", "items", "_items", "item_list"):
-            if hasattr(bag, key):
-                try:
-                    # 假定 items 是一個列表或可以轉換為列表
-                    items = list(getattr(bag, key) or [])
-                    break
-                except Exception:
-                    pass
-
-        # 嘗試調用 get_items 方法
-        if not items and hasattr(bag, "get_items"):
-            try:
-                items = list(bag.get_items() or [])
-            except Exception:
-                items = []
-
-        potions = []
-        for it in items:
-            name = (it.get("name") or "")
-            # 篩選出所有以 _Potion 結尾的物品
-            if name.endswith("_Potion"):
-                potions.append(it)
-        return potions
-
-    # --- [新增] 建立藥水卡片的碰撞箱 ---
-    def _rebuild_potion_hitboxes(self) -> None:
-        self.potion_hitboxes.clear()
-        start_y = self.list_view_top + self.potion_scroll_y
-
-        for idx, _it in enumerate(self.potion_items):
-            y = start_y + idx * (self.CARD_H + self.CARD_GAP)
-            rect = pg.Rect(self.CARD_X, y, self.CARD_W, self.CARD_H)
-
-            # 檢查卡片是否在可視範圍內
-            if rect.bottom < self.list_view_top or rect.top > self.list_view_bottom:
-                continue
-
-            self.potion_hitboxes.append((idx, rect))
-
-    # --- [新增] 取得物品圖示（用於藥水卡片） ---
-    def _get_item_icon(self, it: dict) -> pg.Surface | None:
-        # 使用 item 字典中的 sprite_path 載入圖片
-        img = self._load_image(it.get("sprite_path", "") or "")
-        if img is None:
-            return None
-        # 縮放至卡片圖示尺寸
-        return pg.transform.smoothscale(img, (72, 72))
-
-    # --- [新增] 藥水選擇頁面的更新邏輯 ---
-    def _update_choose_potion(self, dt: float) -> None:
-        input_manager.mouse_pos = pg.mouse.get_pos()
-
-        # 處理滾動
-        if input_manager.mouse_wheel != 0:
-            self.potion_scroll_y += input_manager.mouse_wheel * self.scroll_speed
-
-        # 計算滾動範圍限制
-        total_h = len(self.potion_items) * (self.CARD_H + self.CARD_GAP)
-        view_h = max(0, self.list_view_bottom - self.list_view_top)
-        min_scroll = min(0, view_h - total_h)
-        self.potion_scroll_y = max(min_scroll, min(0, self.potion_scroll_y))
-
-        self._rebuild_potion_hitboxes()
-
-        self.btn_back.update()
-        self.btn_confirm.update()
-
-        # 處理點擊選擇藥水
-        if input_manager.mouse_pressed(1):
-            mx, my = input_manager.mouse_pos
-            for real_i, rect in self.potion_hitboxes:
-                if rect.collidepoint(mx, my):
-                    self.selected_potion_index = real_i
-                    nm = self.potion_items[real_i].get("name", "Unknown")
-                    self._push_log(f"Selected potion: {nm}")
-                    break
-
-        # 處理返回按鈕
-        if self.btn_back.clicked():
-            self._push_log("Back to monster selection.")
-            self.state = "choose"
-            # 清除當前藥水選擇
-            self.selected_potion_index = -1 
-            self.potion_scroll_y = 0
-            return
-
-        # 處理確認按鈕
-        if self.btn_confirm.clicked():
-            self.chosen_potion = None
-            if 0 <= self.selected_potion_index < len(self.potion_items):
-                # 檢查數量是否大於 0
-                if int(self.potion_items[self.selected_potion_index].get("count", 0)) > 0:
-                    self.chosen_potion = self.potion_items[self.selected_potion_index]
-                else:
-                    # 如果選擇的藥水數量為 0，則視為未選擇
-                    self.selected_potion_index = -1
-                    self._push_log("The selected potion is out of stock.")
-                    return # 停留在本頁
-
-            # 確認後進入戰鬥
-            self.state = "battle"
-            self.player_turn = True
-            self.waiting_continue = False
-            self.battle_over = False
-
-            self.p_anim = "idle"
-            self.e_anim = "idle"
-            self.anim_timer = 0.0
-
-            if self.chosen_potion:
-                self.log = [f"A wild {self.enemy_mon.get('name','Enemy')} appears!",
-                            f"Potion ready: {self.chosen_potion.get('name')}",
-                            "Your turn."]
-            else:
-                self.log = [f"A wild {self.enemy_mon.get('name','Enemy')} appears!", 
-                            "No potion selected.", 
-                            "Your turn."]
-
-    # --- [新增] 藥水選擇頁面的繪製邏輯 ---
-    def _draw_choose_potion(self, screen: pg.Surface) -> None:
-        screen.blit(self.bg_choose, (0, 0))
-
-        title = self.titlefont.render("CHOOSE YOUR POTION (Optional)", True, (255, 255, 255))
-        screen.blit(title, (self.SW // 2 - title.get_width() // 2, 55))
-
-        # 繪製可視區域邊框
-        viewport = pg.Rect(self.CARD_X, self.list_view_top, self.CARD_W, self.list_view_bottom - self.list_view_top)
-        pg.draw.rect(screen, (255, 255, 255), viewport, 2)
         
-        # 設置繪製區域（只在 viewport 內繪製卡片內容）
-        clip_area = screen.copy()
-        clip_area.set_colorkey((0,0,0))
-        clip_area.set_clip(viewport)
-        
-
-        for idx, rect in self.potion_hitboxes:
-            it = self.potion_items[idx]
-            count = int(it.get("count", 0))
-            is_out_of_stock = count <= 0
-
-            # 繪製卡片背景
-            clip_area.blit(self.banner_scaled, rect.topleft)
-
-            # 繪製選中/非選中/缺貨邊框
-            if idx == self.selected_potion_index:
-                color = (255, 220, 80) if not is_out_of_stock else (180, 180, 180)
-                pg.draw.rect(clip_area, color, rect, 5, border_radius=18)
-            else:
-                color = (255, 255, 255) if not is_out_of_stock else (100, 100, 100)
-                pg.draw.rect(clip_area, color, rect, 3, border_radius=18)
-                
-            # 藥水名字顏色
-            text_color = (0, 0, 0) if not is_out_of_stock else (100, 100, 100)
-            
-            icon = self._get_item_icon(it)
-            if icon is not None:
-                clip_area.blit(icon, (rect.left + 200, rect.top + 24))
-
-            name = it.get("name", "Unknown")
-
-            t1 = self.font_big.render(f"{name}", True, text_color)
-            t2 = self.font.render(f"Count: {count}", True, text_color)
-            
-            # 缺貨提示
-            if is_out_of_stock:
-                t3 = self.font.render("Out of Stock", True, (255, 50, 50))
-            else:
-                t3 = None
-
-            text_x = rect.left + 300
-            clip_area.blit(t1, (text_x, rect.top + 22))
-            clip_area.blit(t2, (text_x, rect.top + 68))
-            if t3:
-                clip_area.blit(t3, (text_x + 150, rect.top + 68))
-        
-        # 將剪裁後的內容畫回主螢幕
-        screen.blit(clip_area, (0, 0))
-
-
-        self.btn_back.draw(screen)
-        self.btn_confirm.draw(screen)
-
-        back_s = self.font.render("Back", True, (0, 0, 0))
-        conf_s = self.font.render("Confirm", True, (0, 0, 0))
-        screen.blit(back_s, back_s.get_rect(center=self.btn_back.rect.center))
-        screen.blit(conf_s, conf_s.get_rect(center=self.btn_confirm.rect.center))
-
-        self._draw_chatbox(screen)
-
     def _back_to_game(self) -> None:
         if self.gm:
             self.gm.in_battle = False
             self.gm.current_enemy = None
+        # 假設 GameScene/Engine 會在場景切換時處理儲存
         scene_manager.change_scene("game")
 
     def _sprite_base_from_path(self, sprite_path: str) -> str:
-        # 進行路徑正規化（如把 sprites/ 補齊成 assets/images/sprites/）
         p = self._normalize_sprite_path(sprite_path)
-
-        if not p:
-            return ""
-
-        # 這裡判斷如果路徑結尾是動畫狀態（如 _idle, _attack），才需要切除
-        # 保持原有邏輯，但假設你的 'sprite1.png' 不會被誤判成帶狀態的路徑。
+        if not p: return ""
         
         temp_p = p
-        if temp_p.lower().endswith(".png"):
-            temp_p = temp_p[:-4]
+        if temp_p.lower().endswith(".png"): temp_p = temp_p[:-4]
 
         cut = temp_p.rfind("_")
-        if cut == -1:
-            return temp_p  # 如果沒有 _，直接返回
+        if cut == -1: return temp_p 
 
         suffix = temp_p[cut + 1:].lower()
         if suffix in ("idle", "attack", "enemy", "hurt", "walk", "run"):
-            return temp_p[:cut] # 切掉狀態字尾
-
-        return temp_p # 保留路徑（例如：'sprite1'）
+            return temp_p[:cut]
+        return temp_p
 
     def _sprite_base_from_mon(self, mon: dict) -> str:
         sp = mon.get("sprite_path", "") or ""
@@ -480,55 +280,38 @@ class BattleScene(Scene):
             self._img_cache[path] = img
             return img
         except Exception as e:
-            # ✅ 只印一次（避免刷屏）：cache 一個 None 記號
             print(f"[BattleScene] load failed: {path} -> {e}")
             self._img_cache[path] = None  # type: ignore
             return None
 
-    # V2: 根據要求重新修改 _get_sprite 邏輯
     def _get_sprite(self, mon: dict, state: str) -> pg.Surface | None:
-        # 取得怪獸名稱的基礎部分 (例如，從 "sprite1.png" 得到 "sprite1")
         base = self._sprite_base_from_mon(mon) 
-        if not base:
-            return None
+        if not base: return None
         
-        # 決定要載入哪個檔案
         if state == "idle":
-            # 選擇畫面和戰鬥靜態：載入 base.png (例如 sprite1.png)
-            path = f"{base}.png" 
-        elif state == "attack":
-            # 戰鬥攻擊：載入 base_attack.png (例如 sprite1_attack.png)
-            path = f"{base}_{state}.png"
+            path = f"{base}.png"  
         else:
-            # 其他狀態，使用 base_狀態.png
             path = f"{base}_{state}.png"
         
         img = self._load_image(path)
         
-        # 如果攻擊/其他狀態圖片找不到，退回載入 base_idle.png
         if img is None and state != "idle":
             img = self._load_image(f"{base}_idle.png")
             
-        # 如果 idle 圖片找不到 (且 base.png 也找不到)，嘗試載入 base_idle.png 作為靜態圖的備用
         if img is None and state == "idle":
             img = self._load_image(f"{base}_idle.png")
             
         return img
 
-    # V2: 修正 _crop_half 的左邊裁切邏輯，讓它裁切一半 (w//2)
     def _crop_half(self, img: pg.Surface, side: str) -> pg.Surface:
         w, h = img.get_size()
-        # 修正：寬度小於 2 像素時才返回原圖，確保能夠進行裁切。
-        if w <= 1:
-            return img
+        if w <= 1: return img
         
-        half_w = w // 2 # 圖片寬度的一半
+        half_w = w // 2 
         
         if side == "right":
-            # 取右半邊：從 w//2 開始，寬度 w - w//2
             rect = pg.Rect(half_w, 0, w - half_w, h)
         else:
-            # 修正：確保 side="left" 時是裁切一半 (w//2)，而不是四分之一 (w//4)
             rect = pg.Rect(0, 0, half_w, h)
             
         return img.subsurface(rect).copy()
@@ -545,65 +328,36 @@ class BattleScene(Scene):
             self._push_log(f"enemy.json load failed: {e}")
             return None
 
-    # V2: _get_card_icon (使用 _get_sprite("idle") 取得 sprite1.png，然後裁切左半邊)
     def _get_card_icon(self, mon: dict) -> pg.Surface | None:
-        # 載入 sprite1.png (透過 _get_sprite("idle") 取得)
         img = self._get_sprite(mon, "idle")
-        if img is None:
-            return None
+        if img is None: return None
             
-        # 裁切：只取左半邊
         img = self._crop_half(img, "left") 
         
-        # 縮放成卡片圖示尺寸
         return pg.transform.smoothscale(img, (72, 72))
     
-    # ⭐ [新增] 拋物線計算方法
     def _calculate_parabola_pos(self, t: float) -> tuple[int, int]:
-        """
-        根據時間 t (0.0 到 1.0) 計算拋物線座標。
-        t=0: 起始點； t=1: 目標點； t=0.5: 頂點（最高點）。
-        """
-        # 起始點和目標點
         x0, y0 = self.fx_start_pos
         x1, y1 = self.fx_target_pos
         
-        # 水平位移 (線性)
         x = int(x0 + (x1 - x0) * t)
         
-        # ARC: 決定拋物線的高度，設為 100 像素
         ARC = 100 
         
-        # 垂直位移 (拋物線公式: 4 * t * (1 - t) 在 t=0.5 時最大值為 1.0)
-        # 確保 Y 軸向下是正的
         y = int(y0 + (y1 - y0) * t - ARC * (4 * t * (1 - t)))
         
         return x, y
         
-    # V3: [新增] 元素相剋計算方法
     def _calculate_effectiveness(self, attacker_elem: str, defender_elem: str) -> tuple[float, str]:
-        """
-        計算元素相剋倍率和文字提示。
-        Water > Fire > Ice > Water
-        
-        Args:
-            attacker_elem: 攻擊方的元素 (e.g., "fire")
-            defender_elem: 防禦方的元素 (e.g., "ice")
-            
-        Returns:
-            (倍率 float, 提示 str)
-        """
         attacker_elem = attacker_elem.lower()
         defender_elem = defender_elem.lower()
         
-        # 元素相剋關係 (攻擊方剋防禦方)
         SUPER_EFFECTIVE = {
             "water": "fire",
             "fire": "ice",
             "ice": "water"
         }
         
-        # 元素被剋關係 (攻擊方被防禦方剋)
         NOT_VERY_EFFECTIVE = {
             "fire": "water",
             "ice": "fire",
@@ -624,8 +378,6 @@ class BattleScene(Scene):
             
         return rate, log_msg
     
-    # V3: [結束新增]
-
     def _rebuild_hitboxes(self) -> None:
         self.card_hitboxes.clear()
         start_y = self.list_view_top + self.scroll_y
@@ -639,6 +391,243 @@ class BattleScene(Scene):
 
             self.card_hitboxes.append((idx, rect))
 
+    # ------------------------
+    # 掉落物/道具存取修復 (核心修復區)
+    # ------------------------
+    
+    # 【修復點 1】: 將道具更新方式改為使用 self.gm.bag.add_item
+    # 這是避免 'bag/items' 錯誤的關鍵
+    def _update_item_count(self, name: str, amount: int) -> None:
+        """
+        更新 Bag 內道具的數量。直接使用 Bag 提供的 add_item 介面。
+        Args:
+            name: 道具名稱 (如 "Coins", "fire_shard")
+            amount: 變動量 (正數為增加，負數為減少)
+        """
+        # 這裡不應該有 self.gm.game_data 的存取！
+        if not self.gm or not self.gm.bag:
+            print("ERROR: GameManager or Bag not available to update item count.")
+            return
+
+        # 根據道具名稱確定 sprite_path (需要確保路徑正確)
+        sprite_path: str | None = None
+        if name == "Coins":
+            sprite_path = "assets/images/ingame_ui/coin.png"
+        elif name.endswith("_shard"):
+            element = name.split('_')[0]
+            # 假設碎片圖標在 FX 資料夾中
+            sprite_path = f"assets/images/FX/{element}_ball.png" 
+
+        # 使用 Bag 提供的 add_item 介面 (修復點)
+        self.gm.bag.add_item(name, amount, sprite_path)
+
+
+    # 計算戰鬥掉落物 (處理碎片和金幣)
+    def _calculate_loot(self) -> None:
+        self.loot.clear()
+        
+        # 1. 元素碎片掉落計算
+        e_elem = self.enemy_mon.get("element", "neutral").lower()
+        
+        if e_elem == "fire":
+            item_name = "fire_shard"
+            icon_name = "fire_ball"  
+        elif e_elem == "water":
+            item_name = "water_shard"
+            icon_name = "water_ball"
+        elif e_elem == "ice":
+            item_name = "ice_shard"
+            icon_name = "ice_ball"
+        else:
+            # 如果敵人沒有元素，預設給 fire_shard
+            item_name = "fire_shard"  
+            icon_name = "fire_ball" 
+
+        r = random.random()
+        amount = 0
+        if r < 0.60: 
+            amount = 1
+        elif r < 0.70: 
+            amount = 2
+        
+        if amount > 0:
+            self.loot[icon_name] = amount  
+            self._push_log(f"Received {amount} x {item_name.replace('_shard', '').capitalize()} Shard!")
+            self._update_item_count(item_name, amount) # 更新 Bag 碎片
+
+
+        # 2. 金幣掉落計算
+        coins_amount = random.randint(15, 40)
+        
+        # 儲存到 loot 時使用 "Coins" 作為鍵名
+        self.loot["Coins"] = coins_amount  
+        self._push_log(f"Received {coins_amount} x Coins!")
+
+        self._update_item_count("Coins", coins_amount) # 更新 Bag 金幣
+
+
+    # ------------------------
+    # 藥水選擇頁邏輯
+    # ------------------------
+
+    # 【修復點 2】: 直接從 self.gm.bag._items_data 獲取道具列表
+    def _get_potion_items(self) -> list[dict]:
+        if not self.gm or not self.gm.bag:
+            return []
+        
+        # 直接使用 Bag 的內部數據結構 (避免使用 game_data)
+        items: list[dict] = getattr(self.gm.bag, "_items_data", []) or []
+
+        potions = []
+        for it in items:
+            name = (it.get("name") or "")
+            # 確保 count 是一個整數（防護性讀取）
+            it["count"] = int(it.get("count", 0))
+            if name.endswith("_Potion"):
+                potions.append(it)
+        return potions
+
+    def _rebuild_potion_hitboxes(self) -> None:
+        self.potion_hitboxes.clear()
+        start_y = self.list_view_top + self.potion_scroll_y
+
+        for idx, _it in enumerate(self.potion_items):
+            y = start_y + idx * (self.CARD_H + self.CARD_GAP)
+            rect = pg.Rect(self.CARD_X, y, self.CARD_W, self.CARD_H)
+
+            if rect.bottom < self.list_view_top or rect.top > self.list_view_bottom:
+                continue
+
+            self.potion_hitboxes.append((idx, rect))
+
+    def _get_item_icon(self, it: dict) -> pg.Surface | None:
+        # 使用 item 數據中的 sprite_path
+        img = self._load_image(it.get("sprite_path", "") or "")
+        if img is None:
+            return None
+        return pg.transform.smoothscale(img, (72, 72))
+
+    def _update_choose_potion(self, dt: float) -> None:
+        input_manager.mouse_pos = pg.mouse.get_pos()
+
+        if input_manager.mouse_wheel != 0:
+            self.potion_scroll_y += input_manager.mouse_wheel * self.scroll_speed
+
+        total_h = len(self.potion_items) * (self.CARD_H + self.CARD_GAP)
+        view_h = max(0, self.list_view_bottom - self.list_view_top)
+        min_scroll = min(0, view_h - total_h)
+        self.potion_scroll_y = max(min_scroll, min(0, self.potion_scroll_y))
+
+        self._rebuild_potion_hitboxes()
+
+        self.btn_back.update()
+        self.btn_confirm.update()
+        self.btn_use.update()
+
+        if input_manager.mouse_pressed(1):
+            mx, my = input_manager.mouse_pos
+            for real_i, rect in self.potion_hitboxes:
+                if rect.collidepoint(mx, my):
+                    self.selected_potion_index = real_i
+                    nm = self.potion_items[real_i].get("name", "Unknown")
+                    self._push_log(f"Selected potion: {nm}")
+                    break
+
+        if self.btn_back.clicked():
+            self._push_log("Back to monster selection.")
+            self.state = "choose"
+            self.selected_potion_index = -1  
+            self.potion_scroll_y = 0
+            return
+
+
+        if self.btn_use.clicked():
+            if self.player_mon is None:
+                self._push_log("No monster selected.")
+                return
+
+            if 0 <= self.selected_potion_index < len(self.potion_items):
+                it = self.potion_items[self.selected_potion_index]
+                name = it.get("name", "Unknown")
+                count = int(it.get("count", 0))
+
+                if count <= 0:
+                    self._push_log("This potion is out of stock.")
+                    return
+
+                # ---- Apply potion effect ----
+                if name == "Heal_Potion":
+                    max_hp = int(self.player_mon.get("max_hp", 1))
+                    if self.player_hp >= max_hp:
+                        self._push_log("HP is already full.")
+                        return
+                    # Heal to full (cap at max)
+                    self.player_hp = max_hp
+                    self.player_mon["hp"] = self.player_hp
+                    self._push_log(f"Used Heal_Potion: HP restored to {self.player_hp}/{max_hp}!")
+
+                elif name == "Strength_Potion":
+                    if self._strength_potion_used:
+                        self._push_log("Strength_Potion can only be used once per battle.")
+                        return
+                    self._strength_potion_used = True
+                    # You can tune this number later
+                    self.potion_atk_bonus += 2
+                    self._push_log("Used Strength_Potion: Attack +2 for this battle!")
+
+                elif name == "Defense_Potion":
+                    if self._defense_potion_used:
+                        self._push_log("Defense_Potion can only be used once per battle.")
+                        return
+                    self._defense_potion_used = True
+                    # You can tune this number later
+                    self.potion_def_reduction += 2
+                    self._push_log("Used Defense_Potion: Damage taken -2 for this battle!")
+
+                else:
+                    self._push_log("This item is not a usable potion here.")
+                    return
+
+                # ---- Consume 1 potion ----
+                # 直接使用 Bag 的 add_item 消耗道具
+                self._update_item_count(name, -1) 
+                it["count"] = max(0, count - 1) # 更新 BattleScene 自己的列表顯示
+            else:
+                self._push_log("Please select a potion card first.")
+            return
+
+        if self.btn_confirm.clicked():
+            self.chosen_potion = None
+            if 0 <= self.selected_potion_index < len(self.potion_items):
+                if int(self.potion_items[self.selected_potion_index].get("count", 0)) > 0:
+                    self.chosen_potion = self.potion_items[self.selected_potion_index]
+                else:
+                    self.selected_potion_index = -1
+                    self._push_log("The selected potion is out of stock.")
+                    return 
+
+            self.state = "battle"
+            self.player_turn = True
+            self.waiting_continue = False
+            self.battle_over = False
+
+            self.p_anim = "idle"
+            self.e_anim = "idle"
+            self.anim_timer = 0.0
+
+            if self.chosen_potion:
+                self.log = [f"A wild {self.enemy_mon.get('name','Enemy')} appears!",
+                             f"Potion ready: {self.chosen_potion.get('name')}",
+                             "Your turn."]
+            else:
+                self.log = [f"A wild {self.enemy_mon.get('name','Enemy')} appears!", 
+                             "No potion selected.", 
+                             "Your turn."]
+
+
+    # ------------------------
+    # 選擇怪獸頁面邏輯
+    # ------------------------
     def _update_choose(self, dt: float) -> None:
         input_manager.mouse_pos = pg.mouse.get_pos()
 
@@ -680,24 +669,23 @@ class BattleScene(Scene):
                 self._push_log("No enemy found for this world level.")
                 return
                 
-            # V3: [新增] 敵人狀態屬性初始化
             self.enemy_mon["status_skip_next_turn"] = False
             self.enemy_mon["status_atk_debuff"] = 0
-            # V3: [結束新增]
 
             self.player_hp = int(self.player_mon.get("hp", self.player_mon.get("max_hp", 1)))
             self.enemy_hp = int(self.enemy_mon.get("max_hp", 1))
 
-            # ⭐ 狀態切換到藥水選擇頁
             self.state = "choose_potion"
-            self.potion_items = self._get_potion_items() # 重新抓取藥水清單
-            self.selected_potion_index = -1 # 清除藥水選擇
+            self.potion_items = self._get_potion_items()  
+            self.selected_potion_index = -1  
             self.potion_scroll_y = 0
             self._push_log("Monster selected. Now choose a potion (optional).")
             self._rebuild_potion_hitboxes()
             self.log = ["Choose a potion (mouse wheel scroll, click card)."]
 
-
+    # ------------------------
+    # 戰鬥核心邏輯
+    # ------------------------
     def _update_battle(self, dt: float) -> None:
         input_manager.mouse_pos = pg.mouse.get_pos()
 
@@ -708,12 +696,17 @@ class BattleScene(Scene):
                 self.p_anim = "idle"
                 self.e_anim = "idle"
         
-        # ⭐ [新增] 特效計時器更新
         if self.fx_timer > 0:
             self.fx_timer -= dt
             if self.fx_timer <= 0:
                 self.fx_timer = 0.0
                 self.fx_active = False
+
+        # 【戰利品疊加層計時器更新】
+        if self.loot_active:
+            self.loot_timer -= dt
+            if self.loot_timer <= 0:
+                self.loot_active = False
 
 
         self.btn_attack.update()
@@ -721,7 +714,8 @@ class BattleScene(Scene):
         self.btn_continue.update()
 
         if self.waiting_continue:
-            if self.btn_continue.clicked():
+            # 只有當戰利品疊加層消失後，且按下繼續按鈕，才能返回遊戲
+            if not self.loot_active and self.btn_continue.clicked(): 
                 self.waiting_continue = False
                 if self.battle_over:
                     self._back_to_game()
@@ -734,48 +728,38 @@ class BattleScene(Scene):
             self.waiting_continue = True
             return
 
-        # V3: [新增] 戰鬥開始時，檢查並處理狀態
         if not self.battle_over:
             if self.player_turn:
-                # 處理玩家怪獸狀態
                 if self.player_mon.get("status_skip_next_turn", False):
                     self._push_log(f"{self.player_mon.get('name')} is frozen! Skip turn.")
-                    self.player_mon["status_skip_next_turn"] = False # 消耗狀態
-                    self.player_turn = False # 立刻切換到敵人回合
+                    self.player_mon["status_skip_next_turn"] = False  
+                    self.player_turn = False  
                     self.waiting_continue = True
                     return
-                if self.player_mon.get("status_atk_debuff", 0) < 0:
-                    self._push_log(f"{self.player_mon.get('name')}'s attack is lowered!")
             else:
-                # 處理敵人怪獸狀態
                 if self.enemy_mon.get("status_skip_next_turn", False):
                     self._push_log(f"{self.enemy_mon.get('name')} is frozen! Skip turn.")
-                    self.enemy_mon["status_skip_next_turn"] = False # 消耗狀態
-                    self.player_turn = True # 立刻切換回玩家回合
+                    self.enemy_mon["status_skip_next_turn"] = False  
+                    self.player_turn = True  
                     self.waiting_continue = True
                     return
-                if self.enemy_mon.get("status_atk_debuff", 0) < 0:
-                    self._push_log(f"{self.enemy_mon.get('name')}'s attack is lowered!")
-        # V3: [結束新增]
-
 
         if self.player_turn and not self.battle_over:
             if self.btn_attack.clicked():
-                # TODO: 處理使用藥水 (self.chosen_potion) 的邏輯，如果有的話
-                # 假設藥水在戰鬥開始前已經被選擇，但實際使用是點擊攻擊或單獨的"道具"按鈕後
                 
-                # V3: [新增] 玩家攻擊邏輯
+                # 保持為 idle，不播放玩家攻擊動畫
+                # self.p_anim = "attack"  
+                # self.anim_timer = self.anim_duration 
                 
-                # 1. 計算基本攻擊力
                 base_dmg = max(1, int(self.player_mon.get("attack", 1)))
+
+                # Strength potion bonus (battle-long)
+                base_dmg += int(self.potion_atk_bonus)
                 
-                # 2. 應用攻擊力 Debuff (如果有的話)
                 dmg_debuff = self.player_mon.get("status_atk_debuff", 0)
-                # 每回合Debuff只生效一次，並清除 (如果想讓Debuff持續多回合，這裡需要改為計數器)
                 self.player_mon["status_atk_debuff"] = 0 
                 base_dmg = max(1, base_dmg + dmg_debuff) 
                 
-                # 3. 元素相剋計算
                 p_elem = self.player_mon.get("element", "neutral").lower()
                 e_elem = self.enemy_mon.get("element", "neutral").lower()
                 rate, log_msg = self._calculate_effectiveness(p_elem, e_elem)
@@ -783,48 +767,36 @@ class BattleScene(Scene):
                 dmg = int(base_dmg * rate)
                 self._push_log(log_msg)
                 
-                # 4. 特殊效果判定 (20% 機率)
                 is_super_effective = (rate == 1.25)
                 special_effect_proc = is_super_effective and (random.random() < 0.20)
-                bonus_dmg = 0
                 
-                # Water 剋 Fire: 20% 機率讓對方 attack -1 (1 回合)
                 if p_elem == "water" and e_elem == "fire" and special_effect_proc:
                     self.enemy_mon["status_atk_debuff"] = -1
                     self._push_log(f"🔥 The fire is dampened! Enemy Attack -1 on next turn!")
-                    
-                # Fire 剋 Ice: 20% 機率造成 額外 +attack*0.5 固定傷害
                 elif p_elem == "fire" and e_elem == "ice" and special_effect_proc:
                     bonus_dmg = int(base_dmg * 0.5)
                     dmg += bonus_dmg
                     self._push_log(f"❄️ The ice melts and bursts! +{bonus_dmg} bonus damage!")
-                    
-                # Ice 剋 Water: 20% 機率讓對方 跳過下一回合
                 elif p_elem == "ice" and e_elem == "water" and special_effect_proc:
                     self.enemy_mon["status_skip_next_turn"] = True
                     self._push_log(f"💧 The enemy is frozen solid! Skip next turn!")
 
-
-                # V3: [結束新增]
-
-                # ⭐ [新增] 元素特效初始化 (我方 -> 敵方)
-                if self.player_mon:
-                    # 假設特效類型與元素名稱相同
-                    self.fx_type = p_elem if p_elem in ("fire", "water", "ice") else "fire"
-                    self.fx_start_pos = (250, 350)
-                    self.fx_target_pos = (self.SW - 450, 200)
-                    self.fx_active = True
-                    self.fx_duration = 0.5 # 特效持續 0.5 秒
-                    self.fx_timer = self.fx_duration
-                # ⭐ [結束新增]
-
-                # 5. 扣除傷害
+                self.fx_type = p_elem if p_elem in ("fire", "water", "ice") else "fire"
+                self.fx_start_pos = (250, 350)
+                self.fx_target_pos = (self.SW - 450, 200)
+                self.fx_active = True
+                self.fx_duration = 0.5 
+                self.fx_timer = self.fx_duration
+                
                 self.enemy_hp = max(0, self.enemy_hp - dmg)
                 self._push_log(f"You attacked! -{dmg} HP (Final)")
 
                 if self.enemy_hp <= 0:
-                    self._push_log("Enemy defeated!")
+                    self._push_log("Enemy defeated! Calculating loot...")
                     self.battle_over = True
+                    self._calculate_loot()  
+                    self.loot_active = True  
+                    self.loot_timer = self.loot_duration # 戰鬥結束時啟動計時器
                 else:
                     self.player_turn = False
                     self._push_log("Enemy turn...")
@@ -842,60 +814,43 @@ class BattleScene(Scene):
             self.e_anim = "attack"
             self.anim_timer = self.anim_duration
 
-            # V3: [新增] 敵人攻擊邏輯
-            
-            # 1. 計算基本攻擊力
             base_dmg = max(1, int(self.enemy_mon.get("attack", 1)))
             
-            # 2. 應用攻擊力 Debuff (如果有的話)
             dmg_debuff = self.enemy_mon.get("status_atk_debuff", 0)
-            # 每回合Debuff只生效一次，並清除
             self.enemy_mon["status_atk_debuff"] = 0 
             base_dmg = max(1, base_dmg + dmg_debuff) 
             
-            # 3. 元素相剋計算
             e_elem = self.enemy_mon.get("element", "neutral").lower()
             p_elem = self.player_mon.get("element", "neutral").lower()
             rate, log_msg = self._calculate_effectiveness(e_elem, p_elem)
             
             dmg = int(base_dmg * rate)
+            # Defense potion reduction (battle-long)
+            if self.potion_def_reduction > 0:
+                dmg = max(1, dmg - int(self.potion_def_reduction))
             self._push_log(log_msg)
             
-            # 4. 特殊效果判定 (20% 機率)
             is_super_effective = (rate == 1.25)
             special_effect_proc = is_super_effective and (random.random() < 0.20)
-            bonus_dmg = 0
             
-            # Water 剋 Fire: 20% 機率讓對方 attack -1 (1 回合)
             if e_elem == "water" and p_elem == "fire" and special_effect_proc:
                 self.player_mon["status_atk_debuff"] = -1
                 self._push_log(f"🔥 The fire is dampened! Your Attack -1 on next turn!")
-                
-            # Fire 剋 Ice: 20% 機率造成 額外 +attack*0.5 固定傷害
             elif e_elem == "fire" and p_elem == "ice" and special_effect_proc:
                 bonus_dmg = int(base_dmg * 0.5)
                 dmg += bonus_dmg
                 self._push_log(f"❄️ The ice melts and bursts! +{bonus_dmg} bonus damage!")
-                
-            # Ice 剋 Water: 20% 機率讓對方 跳過下一回合
             elif e_elem == "ice" and p_elem == "water" and special_effect_proc:
                 self.player_mon["status_skip_next_turn"] = True
                 self._push_log(f"💧 You are frozen solid! Skip next turn!")
                 
-            # V3: [結束新增]
-
-            # ⭐ [新增] 元素特效初始化 (敵方 -> 我方)
-            if self.enemy_mon:
-                # 假設特效類型與元素名稱相同
-                self.fx_type = e_elem if e_elem in ("fire", "water", "ice") else "fire"
-                self.fx_start_pos = (self.SW - 450, 200)
-                self.fx_target_pos = (250, 350)
-                self.fx_active = True
-                self.fx_duration = 0.5 # 特效持續 0.5 秒
-                self.fx_timer = self.fx_duration
-            # ⭐ [結束新增]
+            self.fx_type = e_elem if e_elem in ("fire", "water", "ice") else "fire"
+            self.fx_start_pos = (self.SW - 450, 200)
+            self.fx_target_pos = (250, 350)
+            self.fx_active = True
+            self.fx_duration = 0.5 
+            self.fx_timer = self.fx_duration
             
-            # 5. 扣除傷害
             self.player_hp = max(0, self.player_hp - dmg)
             self.player_mon["hp"] = self.player_hp
             self._push_log(f"Enemy attacked! -{dmg} HP (Final)")
@@ -915,10 +870,13 @@ class BattleScene(Scene):
         if self.state == "choose":
             self._update_choose(dt)
         elif self.state == "choose_potion":
-            self._update_choose_potion(dt) # ⭐ 新增藥水選擇頁更新
+            self._update_choose_potion(dt)  
         else:
             self._update_battle(dt)
 
+    # ------------------------
+    # 繪製方法
+    # ------------------------
     def _draw_chatbox(self, screen: pg.Surface) -> None:
         pg.draw.rect(screen, (35, 35, 35), self.chat_rect)
         pg.draw.rect(screen, (255, 255, 255), self.chat_rect, 3)
@@ -931,10 +889,8 @@ class BattleScene(Scene):
             screen.blit(s, (x, y))
             y += 24
         
-        # 修正：將提示文字位置改為右對齊，使用 get_rect(right=...)
         tip = "press continue to advance step-by-step"
         tip_s = self.font.render(tip, True, (180, 180, 180))
-        # 使用 chat_rect.right - 16 作為右邊界，並從底部往上偏移 28
         tip_rect = tip_s.get_rect(right=self.chat_rect.right - 16, bottom=self.chat_rect.bottom - 4)
         screen.blit(tip_s, tip_rect)
 
@@ -948,7 +904,6 @@ class BattleScene(Scene):
         viewport = pg.Rect(self.CARD_X, self.list_view_top, self.CARD_W, self.list_view_bottom - self.list_view_top)
         pg.draw.rect(screen, (255, 255, 255), viewport, 2)
         
-        # 設置繪製區域（只在 viewport 內繪製卡片內容）
         clip_area = screen.copy()
         clip_area.set_colorkey((0,0,0))
         clip_area.set_clip(viewport)
@@ -973,13 +928,12 @@ class BattleScene(Scene):
             elem = mon.get("element", "neutral")
 
             t1 = self.font_big.render(f"{name}  Lv.{lv}", True, (0, 0, 0))
-            t2 = self.font.render(f"HP {hp}/{mhp}   Element: {elem}", True, (40, 40, 40))
+            t2 = self.font.render(f"HP {hp}/{mhp}  Element: {elem}", True, (40, 40, 40))
 
             text_x = rect.left + 300
             clip_area.blit(t1, (text_x, rect.top + 22))
             clip_area.blit(t2, (text_x, rect.top + 68))
             
-        # 將剪裁後的內容畫回主螢幕
         screen.blit(clip_area, (0, 0))
 
 
@@ -992,177 +946,177 @@ class BattleScene(Scene):
         screen.blit(conf_s, conf_s.get_rect(center=self.btn_confirm.rect.center))
 
         self._draw_chatbox(screen)
+    def _draw_choose_potion(self, screen: pg.Surface) -> None:
+        screen.blit(self.bg_choose, (0, 0))
 
-    # V2: 最終修改 _draw_battle 邏輯
+        title = self.titlefont.render("CHOOSE YOUR POTION (Optional)", True, (255, 255, 255))
+        screen.blit(title, (self.SW // 2 - title.get_width() // 2, 55))
+
+        viewport = pg.Rect(self.CARD_X, self.list_view_top, self.CARD_W, self.list_view_bottom - self.list_view_top)
+        pg.draw.rect(screen, (255, 255, 255), viewport, 2)
+        
+        clip_area = screen.copy()
+        clip_area.set_colorkey((0,0,0))
+        clip_area.set_clip(viewport)
+        
+
+        for idx, rect in self.potion_hitboxes:
+            it = self.potion_items[idx]
+            count = int(it.get("count", 0))
+            is_out_of_stock = count <= 0
+
+            clip_area.blit(self.banner_scaled, rect.topleft)
+
+            if idx == self.selected_potion_index:
+                color = (255, 220, 80) if not is_out_of_stock else (180, 180, 180)
+                pg.draw.rect(clip_area, color, rect, 5, border_radius=18)
+            else:
+                color = (255, 255, 255) if not is_out_of_stock else (100, 100, 100)
+                pg.draw.rect(clip_area, color, rect, 3, border_radius=18)
+                
+            text_color = (0, 0, 0) if not is_out_of_stock else (100, 100, 100)
+            
+            icon = self._get_item_icon(it)
+            if icon is not None:
+                clip_area.blit(icon, (rect.left + 200, rect.top + 24))
+
+            name = it.get("name", "Unknown")
+
+            t1 = self.font_big.render(f"{name}", True, text_color)
+            t2 = self.font.render(f"Count: {count}", True, text_color)
+            
+            if is_out_of_stock:
+                t3 = self.font.render("Out of Stock", True, (255, 50, 50))
+            else:
+                t3 = None
+
+            text_x = rect.left + 300
+            clip_area.blit(t1, (text_x, rect.top + 22))
+            clip_area.blit(t2, (text_x, rect.top + 68))
+            if t3:
+                clip_area.blit(t3, (text_x + 150, rect.top + 68))
+        
+        screen.blit(clip_area, (0, 0))
+
+
+        self.btn_back.draw(screen)
+        self.btn_confirm.draw(screen)
+        self.btn_use.draw(screen)
+
+        back_s = self.font.render("Back", True, (0, 0, 0))
+        conf_s = self.font.render("Confirm", True, (0, 0, 0))
+        use_s = self.font.render("Use", True, (0, 0, 0))
+        screen.blit(back_s, back_s.get_rect(center=self.btn_back.rect.center))
+        screen.blit(conf_s, conf_s.get_rect(center=self.btn_confirm.rect.center))
+        screen.blit(use_s, use_s.get_rect(center=self.btn_use.rect.center))
+
+        self._draw_chatbox(screen)
     def _draw_battle(self, screen: pg.Surface) -> None:
         screen.blit(self.bg_battle, (0, 0))
 
-        # 修正：標題顏色為白色，以增加可讀性
-        title = self.titlefont.render("BATTLE", True, (255, 255, 255)) 
+        title = self.titlefont.render("BATTLE", True, (255, 255, 255))  
         screen.blit(title, (self.SW // 2 - title.get_width() // 2, 40))
 
-        # ----------------------------------------------------
-        # 繪製玩家怪獸數據 (增加黑色背景、等級、屬性)
-        # ----------------------------------------------------
         if self.player_mon:
-            # Data extraction
             p_name = self.player_mon.get('name', 'Player')
             p_max_hp = int(self.player_mon.get('max_hp', 1))
             p_level = int(self.player_mon.get('level', 1))
             p_element = self.player_mon.get('element', 'Neutral')
 
-            # Line 1: Name, Lv, HP (Font Big)
-            p_text1 = self.font_big.render(
-                f"{p_name} Lv.{p_level} HP {self.player_hp}/{p_max_hp}",
-                True, (220, 255, 220)
-            )
-            # Line 2: Element (Font)
-            p_text2 = self.font.render(
-                f"Element: {p_element}",
-                True, (220, 255, 220)
-            )
+            p_text1 = self.font_big.render(f"{p_name} Lv.{p_level} HP {self.player_hp}/{p_max_hp}", True, (220, 255, 220))
+            p_text2 = self.font.render(f"Element: {p_element}", True, (220, 255, 220))
             
-            # Positioning parameters
             START_X = 60
             START_Y = 140
-            SPACING = 5  # Vertical spacing between lines
-            PADDING = 8  # Padding around the text for the background
+            SPACING = 5
+            PADDING = 8
             
-            # Calculate combined rectangle for the background
             max_w = max(p_text1.get_width(), p_text2.get_width())
             total_h = p_text1.get_height() + SPACING + p_text2.get_height()
             
-            bg_rect = pg.Rect(
-                START_X - PADDING, 
-                START_Y - PADDING, 
-                max_w + 2 * PADDING, 
-                total_h + 2 * PADDING
-            )
+            bg_rect = pg.Rect(START_X - PADDING, START_Y - PADDING, max_w + 2 * PADDING, total_h + 2 * PADDING)
 
-            # Draw Black Background (Solid black color (0, 0, 0))
             pg.draw.rect(screen, (0, 0, 0), bg_rect)
             
-            # Draw Text
             screen.blit(p_text1, (START_X, START_Y))
             screen.blit(p_text2, (START_X, START_Y + p_text1.get_height() + SPACING))
 
-        # ----------------------------------------------------
-        # 繪製敵人怪獸數據 (增加黑色背景、等級、屬性)
-        # ----------------------------------------------------
         if self.enemy_mon:
-            # Data extraction
             e_name = self.enemy_mon.get('name', 'Enemy')
             e_max_hp = int(self.enemy_mon.get('max_hp', 1))
             e_level = int(self.enemy_mon.get('level', 1))
             e_element = self.enemy_mon.get('element', 'Neutral')
 
-            # Line 1: Name, Lv, HP (Font Big)
-            e_text1 = self.font_big.render(
-                f"{e_name} Lv.{e_level} HP {self.enemy_hp}/{e_max_hp}",
-                True, (255, 220, 220)
-            )
-            # Line 2: Element (Font)
-            e_text2 = self.font.render(
-                f"Element: {e_element}",
-                True, (255, 220, 220)
-            )
+            e_text1 = self.font_big.render(f"{e_name} Lv.{e_level} HP {self.enemy_hp}/{e_max_hp}", True, (255, 220, 220))
+            e_text2 = self.font.render(f"Element: {e_element}", True, (255, 220, 220))
 
-            # Positioning parameters
             START_X = 60
-            START_Y = 220  # Adjusted start Y position
+            START_Y = 220
             SPACING = 5
             PADDING = 8
             
-            # Calculate combined rectangle for the background
             max_w = max(e_text1.get_width(), e_text2.get_width())
             total_h = e_text1.get_height() + SPACING + e_text2.get_height()
             
-            bg_rect = pg.Rect(
-                START_X - PADDING, 
-                START_Y - PADDING, 
-                max_w + 2 * PADDING, 
-                total_h + 2 * PADDING
-            )
+            bg_rect = pg.Rect(START_X - PADDING, START_Y - PADDING, max_w + 2 * PADDING, total_h + 2 * PADDING)
 
-            # Draw Black Background
             pg.draw.rect(screen, (0, 0, 0), bg_rect)
             
-            # Draw Text
             screen.blit(e_text1, (START_X, START_Y))
             screen.blit(e_text2, (START_X, START_Y + e_text1.get_height() + SPACING))
 
-        # 繪製玩家怪獸
         if self.player_mon:
-            img = self._get_sprite(self.player_mon, self.p_anim)
+            # 強制使用 "idle" 狀態 (即原始或 _idle.png 圖檔) 繪製玩家怪獸
+            img = self._get_sprite(self.player_mon, "idle")
+            
             if img is not None:
                 draw_img = None
                 
-                # 靜態 (idle) 狀態：裁切 sprite1.png 的右半邊
-                if self.p_anim == "idle":
-                    draw_img = self._crop_half(img, "right") 
+                # 這裡強制使用右半邊裁切 (side="right")
+                draw_img = self._crop_half(img, "right") 
                 
-                # 攻擊 (attack) 狀態：目前未定義動畫，暫時使用靜態右半邊
-                else:
-                    draw_img = self._crop_half(img, "right") 
-                    
                 if draw_img:
                     draw_img = pg.transform.smoothscale(draw_img, (240, 240))
-                    # 修正：玩家位置 (我方是右半邊圖，放在左側)
                     screen.blit(draw_img, (200, 300))
 
-        # 繪製敵人怪獸
         if self.enemy_mon:
             img = self._get_sprite(self.enemy_mon, self.e_anim)
             if img is not None:
                 draw_img = None
 
-                # 靜態 (idle) 狀態：裁切 sprite1.png 的左半邊
                 if self.e_anim == "idle":
                     draw_img = self._crop_half(img, "left")
 
-                # 攻擊 (attack) 狀態：使用 sprite1_attack.png 並播放四幀動畫
                 elif self.e_anim == "attack":
                     w, h = img.get_size()
                     
                     if w >= 4:
-                        frame_w = w // 4  # 每幀寬度
+                        frame_w = w // 4
                         
-                        # 根據計時器和動畫時長計算當前幀索引 (0, 1, 2, 3)
                         frame_duration = self.anim_duration / 4
                         current_frame = int((self.anim_duration - self.anim_timer) / frame_duration)
-                        current_frame = max(0, min(current_frame, 3)) # 確保索引在 0-3 之間
+                        current_frame = max(0, min(current_frame, 3))  
                         
-                        # 裁切出當前幀
                         rect = pg.Rect(current_frame * frame_w, 0, frame_w, h)
                         draw_img = img.subsurface(rect).copy()
                     else:
-                        # 如果圖片寬度太小，則退回顯示左半邊靜態圖
-                        draw_img = self._crop_half(img, "left") 
+                        draw_img = self._crop_half(img, "left")  
                 
-                # 繪製
                 if draw_img:
                     draw_img = pg.transform.smoothscale(draw_img, (240, 240))
                     screen.blit(draw_img, (self.SW-500, 150))
         
-        # ⭐ [新增] 繪製元素特效 (拋物線)
         if self.fx_active and self.fx_timer > 0:
-            # 決定要載入的特效圖片
-            # Note: 需要確保 assets/images/FX/fire.png, water.png, ice.png 存在
-            fx_type_map = {"fire": "fire", "water": "water", "ice": "snow"} # 假設 ice 對應 snow 特效
-            fx_path = f"assets/images/FX/{fx_type_map.get(self.fx_type, 'fire')}.png" 
+            fx_path = f"assets/images/FX/{self.fx_type}.png"  
             fx_img = self._load_image(fx_path)
             
             if fx_img:
-                # 特效尺寸固定為 80x80
-                fx_img = pg.transform.smoothscale(fx_img, (80, 80)) 
+                fx_img = pg.transform.smoothscale(fx_img, (80, 80))  
                 
-                # 計算時間比例 (t 從 0.0 到 1.0)
                 t = 1.0 - (self.fx_timer / self.fx_duration)
                 
-                # 計算拋物線座標
                 fx_x, fx_y = self._calculate_parabola_pos(t)
                 
-                # 繪製特效
                 fx_rect = fx_img.get_rect(center=(fx_x, fx_y))
                 screen.blit(fx_img, fx_rect)
 
@@ -1175,20 +1129,118 @@ class BattleScene(Scene):
                 self.btn_attack.draw(screen)
                 self.btn_run.draw(screen)
                 
-                # TODO: 這裡應該要有使用藥水的按鈕，但暫時不新增
-
                 t1 = self.font.render("Attack", True, (0, 0, 0))
                 t2 = self.font.render("Run", True, (0, 0, 0))
                 screen.blit(t1, t1.get_rect(center=self.btn_attack.rect.center))
                 screen.blit(t2, t2.get_rect(center=self.btn_run.rect.center))
 
         self._draw_chatbox(screen)
+        
+    def _draw_loot_overlay(self, screen: pg.Surface, alpha_t: float) -> None:
+        """繪製戰利品疊加層和動畫效果。"""
+        if not self.loot:
+            return
+
+        # 1. 繪製半透明黑色背景
+        overlay = pg.Surface((self.SW, self.SH)).convert_alpha()
+        overlay.fill((0, 0, 0, int(150 * alpha_t)))  
+        screen.blit(overlay, (0, 0))
+
+        # 2. 繪製 Loot 資訊方框
+        BOX_W = 400
+        num_items = len(self.loot)
+        dynamic_h = 70 + num_items * 40 + 10  
+        BOX_H = max(200, dynamic_h)  
+        
+        box_rect = pg.Rect(0, 0, BOX_W, BOX_H)
+        box_rect.center = self.LOOT_POS
+        
+        # 創建一個新的 Surface 來繪製方框內容，然後整體設置透明度
+        loot_content_surface = pg.Surface(box_rect.size).convert_alpha()
+        loot_content_surface.fill((0, 0, 0, 0)) # 透明背景
+        
+        # 繪製方框
+        pg.draw.rect(loot_content_surface, (30, 30, 50), (0, 0, BOX_W, BOX_H), border_radius=10) 
+        pg.draw.rect(loot_content_surface, (255, 255, 255), (0, 0, BOX_W, BOX_H), 3, border_radius=10)
+
+        # 3. 繪製標題
+        title_s = self.font_big.render("Battle Won!", True, (255, 235, 120))
+        loot_content_surface.blit(title_s, title_s.get_rect(center=(BOX_W // 2, 30)))
+        
+        # 4. 繪製物品列表
+        y_offset = 70
+        
+        for item_name, count in self.loot.items():
+            
+            icon_path = ""
+            display_name = ""
+            
+            if item_name == "Coins":
+                icon_path = "assets/images/ingame_ui/coin.png"
+                display_name = "Coins"
+            elif item_name.endswith("_ball"):  
+                icon_path = f"assets/images/FX/{item_name}.png"
+                display_name = f"{item_name.replace('_ball', '').capitalize()} Shard"
+            else:
+                continue
+
+            icon = self._load_image(icon_path)
+            
+            # 使用 "x count" 格式
+            text_s = self.font.render(f"x{count}", True, (255, 255, 255))
+            
+            if icon:
+                scaled_icon = pg.transform.smoothscale(icon, (32, 32))
+                # 圖標繪製在左側
+                icon_rect = scaled_icon.get_rect(midleft=(50, y_offset + 20))
+                loot_content_surface.blit(scaled_icon, icon_rect)
+            
+            # 數量文字繪製在圖標右側
+            text_rect = text_s.get_rect(midleft=(100, y_offset + 20))
+            loot_content_surface.blit(text_s, text_rect)
+            
+            # 輔助名稱 (如果需要)
+            name_s = self.font.render(display_name, True, (180, 180, 180))
+            loot_content_surface.blit(name_s, name_s.get_rect(midleft=(200, y_offset + 20)))
+            
+            y_offset += 40
+
+        # 5. 設置整體透明度並繪製到主螢幕
+        loot_content_surface.set_alpha(int(255 * alpha_t))
+        screen.blit(loot_content_surface, box_rect.topleft)
 
     @override
     def draw(self, screen: pg.Surface) -> None:
         if self.state == "choose":
             self._draw_choose(screen)
         elif self.state == "choose_potion":
-            self._draw_choose_potion(screen) # ⭐ 新增藥水選擇頁繪製
+            self._draw_choose_potion(screen)  
         else:
             self._draw_battle(screen)
+            
+        # 【繪製戰利品疊加層並控制淡入淡出動畫】
+        if self.battle_over and self.loot_active:
+            t = self.loot_timer / self.loot_duration
+            
+            # 總時長 3.0s
+            # 淡入 (0.0s - 0.5s): alpha_t 從 0 -> 1
+            # 保持 (0.5s - 2.5s): alpha_t 保持 1
+            # 淡出 (2.5s - 3.0s): alpha_t 從 1 -> 0
+
+            # 確保分母不為零
+            fade_duration = 0.5
+            if self.loot_duration < 0.001: fade_duration = 0.1 # 防護
+
+            if self.loot_timer <= fade_duration:
+                # 淡出階段 (t 從 fade_duration 到 0)
+                alpha_t = self.loot_timer / fade_duration 
+            elif (self.loot_duration - self.loot_timer) <= fade_duration:
+                # 淡入階段 (t 從 0 到 fade_duration)
+                alpha_t = (self.loot_duration - self.loot_timer) / fade_duration
+            else:
+                # 保持階段
+                alpha_t = 1.0
+                
+            alpha_t = max(0.0, min(1.0, alpha_t))
+            
+            self._draw_loot_overlay(screen, alpha_t)

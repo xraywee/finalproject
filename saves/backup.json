@@ -94,7 +94,22 @@
         "sprite_path": "ingame_ui/potion.png"
       },
       { "name": "Coins",       "count": 3,  "sprite_path": "ingame_ui/coin.png" },
-      { "name": "Pokeball",    "count": 10, "sprite_path": "ingame_ui/ball.png" }
+      { "name": "Pokeball",    "count": 10, "sprite_path": "ingame_ui/ball.png" },
+      {
+        "name": "fire_shard",
+        "count": 0,
+        "sprite_path": "FX/fire_ball.png"
+      },
+      {
+        "name": "water_shard",
+        "count": 0,
+        "sprite_path": "FX/water_ball.png"
+      },
+      {
+        "name": "ice_shard",
+        "count": 0,
+        "sprite_path": "FX/ice_ball.png"
+      }
     ]
   }
 }

@@ -257,7 +257,7 @@ class GuessSongQuiz:
         title_rect = title.get_rect(
             center=(
                 GameSettings.SCREEN_WIDTH // 2,
-                80,
+                60,
             )
         )
         screen.blit(title, title_rect)
@@ -278,7 +278,7 @@ class GuessSongQuiz:
         timer_rect = timer_text.get_rect(
             center=(
                 GameSettings.SCREEN_WIDTH // 2,
-                title_rect.bottom + 40,
+                title_rect.bottom + 100,
             )
         )
         screen.blit(timer_text, timer_rect)

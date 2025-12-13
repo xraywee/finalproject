@@ -193,7 +193,7 @@ class GameScene(Scene):
         self.BUSH_COOLDOWN_SEC = 3.0      # 3 秒冷卻
 
         # ---------- 敵人重生設定 ----------
-        self.ENEMY_RESPAWN_SEC = 600.0    # 10 分鐘
+        self.ENEMY_RESPAWN_SEC = 60.0    # 10 分鐘
         self.ENEMY_TARGET_COUNT = 5       # 目標同時存在 5 隻
 
         # ---------- 右上角按鈕 ----------
