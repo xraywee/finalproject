@@ -37,6 +37,7 @@ class Map:
         self._battlefield_rects = self._create_battlefield_rects()
         # ✅ Evolve layer (新增)
         self._evolve_rects = self._create_evolve_rects()
+        self._levelup_rects = self._create_levelup_rects()
 
     def _create_bush_rects(self) -> list[pg.Rect]:
         """從 tmx 裡找名字包含 'bush' 的 layer（PokemonBush），做成 rect 陣列"""
@@ -108,6 +109,26 @@ class Map:
 
     def get_evolve_rects(self) -> list[pg.Rect]:
         return self._evolve_rects
+    
+    def _create_levelup_rects(self) -> list[pg.Rect]:
+        rects: list[pg.Rect] = []
+
+        for layer in self.tmxdata.visible_layers:
+            if isinstance(layer, pytmx.TiledTileLayer) and layer.name.lower() == "practice":
+                for x, y, gid in layer:
+                    if gid != 0:
+                        rects.append(pg.Rect(
+                            x * GameSettings.TILE_SIZE,
+                            y * GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                            GameSettings.TILE_SIZE,
+                        ))
+
+        print(f"[DEBUG] levelup rects ({self.path_name}) =", [(r.x//GameSettings.TILE_SIZE, r.y//GameSettings.TILE_SIZE) for r in rects])
+        return rects
+
+    def get_levelup_rects(self) -> list[pg.Rect]:
+        return self._levelup_rects
 
     def _create_battlefield_rects(self) -> list[pg.Rect]:
         """

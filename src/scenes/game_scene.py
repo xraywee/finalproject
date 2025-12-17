@@ -656,7 +656,77 @@ class GameScene(Scene):
             self.settings_overlay.close()
             # 直接切 scene
             scene_manager.change_scene("evolve")
+        # ------------------------------------------------------------------
+    # ⭐ LevelUp 區塊：提示 & 進入（Press E to Level Up）
+    # ------------------------------------------------------------------
+    def _get_nearest_levelup_rect(self) -> pg.Rect | None:
+        if not self.game_manager.player:
+            return None
+        if self.game_manager.current_map.path_name != "room.tmx":
+            return None
 
+        get_rects = getattr(self.game_manager.current_map, "get_levelup_rects", None)
+        if not callable(get_rects):
+            return None
+
+        rects = get_rects()
+        if not rects:
+            return None
+
+        px = self.game_manager.player.position.x
+        py = self.game_manager.player.position.y
+
+        max_dist = GameSettings.TILE_SIZE * 4
+        max_d2 = max_dist * max_dist
+
+        best: pg.Rect | None = None
+        best_d2: float = 1e18
+
+        for r in rects:
+            cx, cy = r.centerx, r.centery
+            dx = cx - px
+            dy = cy - py
+            d2 = dx * dx + dy * dy
+            if d2 <= max_d2 and d2 < best_d2:
+                best = r
+                best_d2 = d2
+
+        return best
+
+    def _draw_levelup_hint(self, screen: pg.Surface, camera: PositionCamera) -> None:
+        r = self._get_nearest_levelup_rect()
+        if not r:
+            return
+
+        hint_world_pos = Position(r.centerx, r.top)
+        hint_screen_pos = camera.transform_position_as_position(hint_world_pos)
+
+        text = "Press E to Level Up"
+        text_surf = self.npc_hint_font.render(text, True, (255, 255, 255))
+
+        text_rect = text_surf.get_rect()
+        text_rect.midbottom = (
+            hint_screen_pos.x,
+            hint_screen_pos.y - 8,
+        )
+
+        bg_rect = text_rect.inflate(10, 6)
+        bg_surf = pg.Surface(bg_rect.size, pg.SRCALPHA)
+        bg_surf.fill((0, 0, 0, 150))
+        screen.blit(bg_surf, bg_rect.topleft)
+        screen.blit(text_surf, text_rect.topleft)
+
+    def _check_levelup_open(self) -> None:
+        r = self._get_nearest_levelup_rect()
+        if not r:
+            return
+
+        if input_manager.key_pressed(pg.K_e):
+            self.backpack_overlay_visible = False
+            self.settings_overlay.close()
+            scene_manager.change_scene("levelup")
+
+ 
     # ------------------------------------------------------------------
     # 草叢觸發 BushScene（隨機 encounter）
     # ------------------------------------------------------------------
@@ -905,6 +975,7 @@ class GameScene(Scene):
                 if self.shop_npc is None:
                     self.shop_npc = ShopNPC(self.game_manager)
                 self.game_manager.shop_npc = self.shop_npc
+                
             else:
                 self.shop_npc = None
                 self.game_manager.shop_npc = None
@@ -940,6 +1011,7 @@ class GameScene(Scene):
         self._check_bush_interaction()
         self._check_shop_open()
         self._check_evolve_open()
+        self._check_levelup_open()          # ✅ 新增
         self._check_enemy_battle_trigger()
         self._update_enemy_respawn()
 
@@ -976,9 +1048,11 @@ class GameScene(Scene):
             self.shop_npc.draw(screen, camera)
             self._draw_shop_hint(screen, camera)
 
-        # 4.5 Evolve hint（在 room.tmx 才顯示）
+        # 4.5 Evolve / LevelUp hint（在 room.tmx 才顯示）
         if self.game_manager.current_map.path_name == "room.tmx":
             self._draw_evolve_hint(screen, camera)
+            self._draw_levelup_hint(screen, camera)
+
 
         # 5. 床回血特效
         if self.heal_effect_timer > 0 and self.game_manager.player:

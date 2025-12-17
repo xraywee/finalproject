@@ -9,7 +9,7 @@ from src.scenes.setting_scene import settingScene
 from src.scenes.battle_scene import BattleScene
 from src.scenes.bush_scene import BushScene
 from src.scenes.evolve_scene import EvolveScene
-
+from src.scenes.levelup_scene import LevelUpScene
 class Engine:
 
     screen: pg.Surface              # Screen Display of the Game
@@ -33,12 +33,9 @@ class Engine:
         scene_manager.register_scene("battle", BattleScene())
         scene_manager.register_scene("bush", BushScene())
         scene_manager.register_scene("evolve", EvolveScene())
+        scene_manager.register_scene("levelup", LevelUpScene())
+        
 
-
-        '''
-        [TODO HACKATHON 5]
-        Register the setting scene here
-        '''
         scene_manager.change_scene("menu")
 
     def run(self):
