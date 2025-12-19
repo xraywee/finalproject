@@ -42,6 +42,14 @@ class ChatOverlay(UIComponent):
         #     self._font_msg = pg.font.SysFont(..., ...)
         #     self._font_input = pg.font.SysFont(..., ...)
         """
+        try:
+            self._font_msg = pg.font.Font(font_path, 18)
+            self._font_input = pg.font.Font(font_path, 20)
+        except Exception as e:
+            Logger.warning(f"Chat font load failed: {e}")
+            self._font_msg = pg.font.SysFont(None, 18)
+            self._font_input = pg.font.SysFont(None, 20)
+
 
     def open(self) -> None:
         if not self.is_open:
@@ -81,7 +89,27 @@ class ChatOverlay(UIComponent):
                 if ok:
                     self._input_text = ""
         """
-        pass
+        shift = input_manager.key_down(pg.K_LSHIFT) or input_manager.key_down(pg.K_RSHIFT)
+
+        for k in range(pg.K_a, pg.K_z + 1):
+            if input_manager.key_pressed(k):
+                ch = chr(ord('a') + (k - pg.K_a))
+                self._input_text += ch.upper() if shift else ch
+
+        for k in range(pg.K_0, pg.K_9 + 1):
+            if input_manager.key_pressed(k):
+                self._input_text += chr(ord('0') + (k - pg.K_0))
+
+        if input_manager.key_pressed(pg.K_BACKSPACE):
+            self._input_text = self._input_text[:-1]
+
+        if input_manager.key_pressed(pg.K_RETURN):
+            txt = self._input_text.strip()
+            if txt and self._send_callback:
+                if self._send_callback(txt):
+                    self._input_text = ""
+        if input_manager.key_pressed(pg.K_SPACE):
+            self._input_text += " "
 
     def update(self, dt: float) -> None:
         if not self.is_open:
@@ -93,6 +121,10 @@ class ChatOverlay(UIComponent):
         #     self.close()
         #     return
         """
+        if input_manager.key_pressed(pg.K_ESCAPE):
+            self.close()
+            return
+
         # Typing
         if self._just_opened:
             self._just_opened = False
@@ -145,3 +177,12 @@ class ChatOverlay(UIComponent):
         #     cx = x + 8 + text_surf.get_width() + 2
         #     cy = box_y + 6
         #     pg.draw.rect(screen, (255, 255, 255), pg.Rect(cx, cy, 2, box_h - 12))
+        txt = self._input_text
+        text_surf = self._font_input.render(txt, True, (255, 255, 255))
+        screen.blit(text_surf, (x + 8, box_y + 4))
+
+        if self._cursor_visible:
+            cx = x + 8 + text_surf.get_width() + 2
+            cy = box_y + 6
+            pg.draw.rect(screen, (255, 255, 255),
+                        pg.Rect(cx, cy, 2, box_h - 12))

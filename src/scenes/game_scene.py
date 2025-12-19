@@ -8,8 +8,10 @@ from src.scenes.scene import Scene
 from src.core import GameManager, OnlineManager
 from src.utils import Logger, PositionCamera, GameSettings, Position
 from src.core.services import sound_manager, input_manager, scene_manager
-from src.sprites import Sprite
+from src.sprites import Sprite, Animation
 from src.interface.components import Button
+from src.interface.components.chat_overlay import ChatOverlay
+
 from src.entities.shop_npc import ShopNPC
 from src.core.managers.shop_manager import ShopManager
 from src.entities.enemy_trainer import EnemyTrainer
@@ -76,6 +78,35 @@ class GameScene(Scene):
     minimap_scale: float
     minimap_bg: pg.Surface
 
+    # ===== Online (remote players) =====
+    online_anims: dict[int, Animation]
+    _dt_for_this_frame: float
+
+    # ===== Chat overlay =====
+    chat_overlay: ChatOverlay
+    def _clamp_camera_to_map(self) -> None:
+        """避免鏡頭顯示到地圖外。"""
+        p = self.game_manager.player
+        if not p:
+            return
+
+        cam = p.camera
+        surf = self.game_manager.current_map._surface
+
+        map_w = surf.get_width()
+        map_h = surf.get_height()
+        sw = GameSettings.SCREEN_WIDTH
+        sh = GameSettings.SCREEN_HEIGHT
+
+        # cam.x 是螢幕左上角對應的世界座標
+        # 合法範圍：0 <= cam.x <= map_w - sw（同理 y）
+        # 如果地圖比螢幕小，map_w - sw 會是負數，這時就固定在 0（不露黑邊）
+        max_x = max(0, map_w - sw)
+        max_y = max(0, map_h - sh)
+
+        cam.x = max(0, min(cam.x, max_x))
+        cam.y = max(0, min(cam.y, max_y))
+
     def __init__(self):
         super().__init__()
 
@@ -103,9 +134,20 @@ class GameScene(Scene):
         else:
             self.online_manager = None
 
+        # 這個舊 sprite_online 仍保留（但後面改用 Animation 畫遠端）
         self.sprite_online = Sprite(
             "ingame_ui/options1.png",
             (GameSettings.TILE_SIZE, GameSettings.TILE_SIZE),
+        )
+
+        # 遠端玩家動畫 cache
+        self.online_anims = {}
+        self._dt_for_this_frame = 0.0
+
+        # ChatOverlay（線上才啟用）
+        self.chat_overlay = ChatOverlay(
+            send_callback=self.online_manager.send_chat if self.online_manager else None,
+            get_messages=self.online_manager.get_recent_chat if self.online_manager else None,
         )
 
         # ---------- Backpack Overlay ----------
@@ -135,7 +177,7 @@ class GameScene(Scene):
             self.bp_content_w,
             self.bp_content_h
         )
-        
+
         # 載入卡片背景圖 (使用與 BattleScene 類似的 UI)
         try:
             card_banner = pg.image.load("assets/images/UI/raw/cardbanner.png").convert_alpha()
@@ -145,7 +187,7 @@ class GameScene(Scene):
         except Exception as e:
             Logger.error(f"Failed to load card banner for backpack: {e}")
             self.bp_card_banner = pg.Surface((self.bp_content_w, self.BP_CARD_H))
-            self.bp_card_banner.fill((180, 180, 180)) # Fallback
+            self.bp_card_banner.fill((180, 180, 180))  # Fallback
 
         self.bp_monster_hitboxes = []
         self.bp_item_hitboxes = []
@@ -168,14 +210,13 @@ class GameScene(Scene):
         )
 
         # Icon cache
-        self._icon_cache: dict[str, pg.Surface] = {}
+        self._icon_cache = {}
 
         # ---------- 其他 UI 字型 ----------
         self.font_title = pg.font.Font("assets/fonts/Pokemon Solid.ttf", 55)
         self.font_text = pg.font.Font("assets/fonts/Minecraft.ttf", 24)
         self.npc_hint_font = pg.font.Font("assets/fonts/Minecraft.ttf", 20)
         self.world_font = pg.font.Font("assets/fonts/Minecraft.ttf", 22)
-
 
         # ---------- 床回血愛心特效 ----------
         self.heal_effect_timer = 0.0
@@ -278,17 +319,15 @@ class GameScene(Scene):
 
         if self.online_manager:
             self.online_manager.enter()
-                # ✅ 每次進入 GameScene，都依照設定套用最新的角色外觀
+
+        # ✅ 每次進入 GameScene，都依照設定套用最新的角色外觀
         if self.game_manager.player:
             self.game_manager.player.apply_selected_sprite()
-
 
     @override
     def exit(self) -> None:
         if self.online_manager:
             self.online_manager.exit()
-
-    # ... (前面的程式碼保持不變)
 
     # ------------------------------------------------------------------
     # Overlay 開關
@@ -299,22 +338,70 @@ class GameScene(Scene):
     def _open_backpack_overlay(self) -> None:
         self.backpack_overlay_visible = True
         self.settings_overlay.close()
-        self.navigation_overlay.close() # 確保導航關閉
+        self.navigation_overlay.close()  # 確保導航關閉
         # ⭐ 重設滾動位置
-        self.bp_scroll_y = 0.0 
+        self.bp_scroll_y = 0.0
         self._rebuild_backpack_hitboxes()
 
     def _close_backpack_overlay(self) -> None:
         self.backpack_overlay_visible = False
 
-    # ⭐ 新增：導航 Overlay 開啟方法
     def _open_navigation_overlay(self) -> None:
         """開啟導航選單，並關閉其他相互衝突的 UI"""
         self.navigation_overlay.open()
         self.backpack_overlay_visible = False
         self.settings_overlay.close()
 
-# ... (中間的程式碼保持不變)
+    # ------------------------------------------------------------------
+    # ⭐ [新增] Online helper：方向/moving
+    # ------------------------------------------------------------------
+    def _player_dir_str(self) -> str:
+        """把 player.direction 轉成 'up/down/left/right'。做得很寬容，避免你 enum / int 不同導致炸掉。"""
+        p = self.game_manager.player
+        if not p:
+            return "down"
+        d = getattr(p, "direction", None)
+
+        # 如果是 enum（有 name）
+        if hasattr(d, "name"):
+            name = str(d.name).lower()
+            if "up" in name:
+                return "up"
+            if "down" in name:
+                return "down"
+            if "left" in name:
+                return "left"
+            if "right" in name:
+                return "right"
+
+        # 如果是 int（0/1/2/3）
+        try:
+            di = int(d) if d is not None else 0
+            return {0: "down", 1: "left", 2: "right", 3: "up"}.get(di, "down")
+        except Exception:
+            return "down"
+
+    def _player_is_moving(self) -> bool:
+        """用鍵盤 + 自動導航判斷 moving。"""
+        p = self.game_manager.player
+        if not p:
+            return False
+
+        # 自動導航走路（你有 start_auto_walk）
+        if bool(getattr(p, "_auto_walking", False)):
+            return True
+        if bool(getattr(p, "auto_walking", False)):
+            return True
+
+        # 手動移動按鍵
+        for k in (
+            pg.K_w, pg.K_a, pg.K_s, pg.K_d,
+            pg.K_UP, pg.K_LEFT, pg.K_DOWN, pg.K_RIGHT,
+        ):
+            if input_manager.key_down(k):
+                return True
+        return False
+
     # ------------------------------------------------------------------
     # ⭐ [新增] 圖片裁切方法
     # ------------------------------------------------------------------
@@ -323,28 +410,23 @@ class GameScene(Scene):
         w, h = img.get_size()
         if w <= 1:
             return img
-        
+
         half_w = w // 2
-        
+
         if side == "right":
-            # 取右半邊：從 w//2 開始
             rect = pg.Rect(half_w, 0, w - half_w, h)
-        else: # side == "left"
-            # 取左半邊：從 0 開始，寬度 w//2
+        else:
             rect = pg.Rect(0, 0, half_w, h)
-            
-        # 確保返回的是複製的新 Surface
+
         return img.subsurface(rect).copy()
 
     # ------------------------------------------------------------------
     # Icon cache helper（背包用）
     # ------------------------------------------------------------------
     def _get_icon(self, sprite_path: str, size: tuple[int, int], is_monster: bool = False) -> pg.Surface | None:
-        # 修正路徑以兼容 assets/images/ 前綴
         if not sprite_path:
             return None
-        
-        # 統一處理路徑
+
         path = sprite_path
         if not path.startswith("assets/images/"):
             path_parts = path.split("/")
@@ -354,27 +436,21 @@ class GameScene(Scene):
                 path = "assets/images/sprites/" + path
             else:
                 path = "assets/images/" + path
-        
-        # Cache key 需要包含是否為怪獸的標記，因為怪獸需要額外裁切
+
         key = f"{path}|{size[0]}x{size[1]}|{is_monster}"
         if key in self._icon_cache:
             return self._icon_cache[key]
 
         try:
             img = pg.image.load(path).convert_alpha()
-            
-            # ⭐ 針對怪獸圖片，先裁切左半邊
             if is_monster:
                 img = self._crop_half(img, "left")
-
-            # 縮放
             img = pg.transform.scale(img, size)
-            
             self._icon_cache[key] = img
             return img
         except Exception as e:
             Logger.error(f"Failed to load icon {path}: {e}")
-            self._icon_cache[key] = None # type: ignore
+            self._icon_cache[key] = None  # type: ignore
             return None
 
     # ------------------------------------------------------------------
@@ -388,25 +464,21 @@ class GameScene(Scene):
         title_h = self.bp_font_texttitle.get_height() + 10
         card_step = self.BP_CARD_H + self.BP_CARD_GAP
 
-        # ---------- 計算內容總高度（關鍵：先算出來，滾動才準） ----------
         monsters_h = title_h + len(bag._monsters_data) * card_step
-        # Monsters 與 Items 中間的間距：有怪才需要 +30
         gap_between = 30 if bag._monsters_data else 0
         items_h = title_h + len(bag._items_data) * card_step
 
         total_content_h = monsters_h + gap_between + items_h
 
         view_h = self.bp_content_h
-        min_scroll = min(0, view_h - total_content_h)  # 允許往上拉到最底
+        min_scroll = min(0, view_h - total_content_h)
         self.bp_scroll_y = max(min_scroll, min(0, self.bp_scroll_y))
 
-        # ---------- 建立 Monsters hitboxes ----------
         y = self.bp_content_y + self.bp_scroll_y + title_h
         for idx in range(len(bag._monsters_data)):
             rect = pg.Rect(self.bp_content_x, y + idx * card_step, self.bp_content_w, self.BP_CARD_H)
             self.bp_monster_hitboxes.append((idx, rect))
 
-        # ---------- 建立 Items hitboxes ----------
         if self.bp_monster_hitboxes:
             item_y0 = self.bp_monster_hitboxes[-1][1].bottom + gap_between + title_h
         else:
@@ -416,115 +488,80 @@ class GameScene(Scene):
             rect = pg.Rect(self.bp_content_x, item_y0 + idx * card_step, self.bp_content_w, self.BP_CARD_H)
             self.bp_item_hitboxes.append((idx, rect))
 
-            
-
     # ------------------------------------------------------------------
     # 背包 Overlay 畫面 (使用卡片列表)
     # ------------------------------------------------------------------
     def _draw_backpack_overlay(self, screen: pg.Surface) -> None:
-        dim = pg.Surface(
-            (GameSettings.SCREEN_WIDTH, GameSettings.SCREEN_HEIGHT), pg.SRCALPHA
-        )
+        dim = pg.Surface((GameSettings.SCREEN_WIDTH, GameSettings.SCREEN_HEIGHT), pg.SRCALPHA)
         dim.fill((0, 0, 0, 150))
         screen.blit(dim, (0, 0))
 
-        # 面板背景
         pg.draw.rect(screen, (245, 245, 245), self.bp_panel_rect)
         pg.draw.rect(screen, (50, 50, 50), self.bp_panel_rect, 4)
 
-        # 標題
         title = self.bp_font_title.render("B A G", True, (20, 20, 20))
         screen.blit(title, (self.bp_panel_x + 40, self.bp_panel_y + 30))
 
-        # 繪製內容區域邊框 (可選，作為分割線)
         pg.draw.rect(screen, (150, 150, 150), self.bp_content_rect, 2)
-        
-        # 建立剪裁區域 Surface
-        # 為了性能，我們只在可視範圍內繪製卡片
+
         clip_surf = pg.Surface(self.bp_content_rect.size, pg.SRCALPHA)
         clip_surf_offset = (self.bp_content_rect.x, self.bp_content_rect.y)
 
-
-        # --- Monsters List ---
         bag = self.game_manager.bag
-        
-        # 標題
+
         title_m = self.bp_font_texttitle.render("Monsters:", True, (20, 20, 20))
-        # 計算相對於 clip_surf 的座標 (即：絕對座標 - clip_surf_offset)
         title_m_x = self.bp_content_x - clip_surf_offset[0]
         title_m_y = self.bp_content_y + 10 + self.bp_scroll_y - clip_surf_offset[1]
-        clip_surf.blit(title_m, (title_m_x, title_m_y - 40)) # 標題固定在列表上方
-        
-        
+        clip_surf.blit(title_m, (title_m_x, title_m_y - 40))
+
         for idx, rect in self.bp_monster_hitboxes:
-            # 檢查卡片是否在 clip_surf 的可視範圍內
             if rect.bottom < self.bp_content_rect.top or rect.top > self.bp_content_rect.bottom:
                 continue
 
             m = bag._monsters_data[idx]
-            
-            # 計算相對於 clip_surf 的繪製座標
             draw_pos = (rect.left - clip_surf_offset[0], rect.top - clip_surf_offset[1])
-            
-            # 繪製卡片背景
+
             clip_surf.blit(self.bp_card_banner, draw_pos)
             pg.draw.rect(clip_surf, (80, 80, 80), (draw_pos[0], draw_pos[1], rect.width, rect.height), 3, border_radius=10)
 
-            # 怪物圖示 (使用 is_monster=True 確保裁切左半邊)
             icon_surf = None
             if m.get("sprite_path"):
-                icon_surf = self._get_icon(m["sprite_path"], (80,80), is_monster=True)
+                icon_surf = self._get_icon(m["sprite_path"], (80, 80), is_monster=True)
 
             if icon_surf:
-                # 放在卡片左側
                 icon_rect = icon_surf.get_rect(center=(draw_pos[0] + 50, draw_pos[1] + rect.height // 2))
                 clip_surf.blit(icon_surf, icon_rect.topleft)
                 text_offset_x = draw_pos[0] + 100
             else:
                 text_offset_x = draw_pos[0] + 20
 
-            # 怪物名稱 + 等級
             line1 = f"{m['name']}  Lv.{m['level']}"
             s1 = self.bp_font_texttitle.render(line1, True, (0, 0, 0))
             clip_surf.blit(s1, (text_offset_x + 10, draw_pos[1] + 8))
-            
-            # HP + 屬性
+
             line2 = f"HP {m['hp']}/{m['max_hp']}   Element: {m['element'].capitalize()}"
             s2 = self.bp_font_text.render(line2, True, (40, 40, 40))
             clip_surf.blit(s2, (text_offset_x + 10, draw_pos[1] + 45))
-            
-            
-        # --- Items List ---
-        
-        # 標題 (Item 區)
+
         if self.bp_monster_hitboxes:
-            # 物品列表標題跟隨在最後一個怪獸卡片下方
             title_i_y_abs = self.bp_monster_hitboxes[-1][1].bottom + 30
         else:
-            # 如果沒有怪獸，物品列表標題在內容區域最上方
             title_i_y_abs = self.bp_content_y + 10 + self.bp_scroll_y
-            
+
         title_i_y_clip = title_i_y_abs - clip_surf_offset[1]
-        
         title_i = self.bp_font_texttitle.render("Items:", True, (20, 20, 20))
         clip_surf.blit(title_i, (self.bp_content_x - clip_surf_offset[0], title_i_y_clip))
-        
-        
+
         for idx, rect in self.bp_item_hitboxes:
-            # 檢查卡片是否在 clip_surf 的可視範圍內
             if rect.bottom < self.bp_content_rect.top or rect.top > self.bp_content_rect.bottom:
                 continue
-                
-            it = bag._items_data[idx]
 
-            # 計算相對於 clip_surf 的繪製座標
+            it = bag._items_data[idx]
             draw_pos = (rect.left - clip_surf_offset[0], rect.top - clip_surf_offset[1])
 
-            # 繪製卡片背景
             clip_surf.blit(self.bp_card_banner, draw_pos)
             pg.draw.rect(clip_surf, (80, 80, 80), (draw_pos[0], draw_pos[1], rect.width, rect.height), 3, border_radius=10)
 
-            # 物品圖示 (is_monster=False)
             icon_surf = None
             if it.get("sprite_path"):
                 icon_surf = self._get_icon(it["sprite_path"], (48, 48), is_monster=False)
@@ -535,16 +572,12 @@ class GameScene(Scene):
                 text_offset_x = draw_pos[0] + 100
             else:
                 text_offset_x = draw_pos[0] + 20
-                
-            # 物品名稱 + 數量
+
             line = f"{it['name']}  x{it['count']}"
             s = self.bp_font_texttitle.render(line, True, (0, 0, 0))
-            clip_surf.blit(s, (text_offset_x+10, draw_pos[1] + 25))
+            clip_surf.blit(s, (text_offset_x + 10, draw_pos[1] + 25))
 
-
-        # 將剪裁後的 Surface 畫到主螢幕上
         screen.blit(clip_surf, self.bp_content_rect.topleft)
-
 
     # ------------------------------------------------------------------
     # 商店 NPC 提示 & 開啟檢查
@@ -607,11 +640,6 @@ class GameScene(Scene):
     # ⭐ Evolve 區塊：提示 & 進入（Press E to get in）
     # ------------------------------------------------------------------
     def _get_nearest_evolve_rect(self) -> pg.Rect | None:
-        """
-        從 current_map.get_evolve_rects() 找出玩家附近最近的一格 evolve rect。
-        - 不存在方法或沒有 rects 就回 None（不會炸）
-        - 距離判定用 Tile*4，跟 shop 一致
-        """
         if not self.game_manager.player:
             return None
         if self.game_manager.current_map.path_name != "room.tmx":
@@ -650,7 +678,6 @@ class GameScene(Scene):
         if not r:
             return
 
-        # 以 evolve 區塊的「上方」當提示位置
         hint_world_pos = Position(r.centerx, r.top)
         hint_screen_pos = camera.transform_position_as_position(hint_world_pos)
 
@@ -675,12 +702,11 @@ class GameScene(Scene):
             return
 
         if input_manager.key_pressed(pg.K_e):
-            # 跟 shop 一樣，進入前先關掉其他 overlay
             self.backpack_overlay_visible = False
             self.settings_overlay.close()
-            # 直接切 scene
             scene_manager.change_scene("evolve")
-        # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
     # ⭐ LevelUp 區塊：提示 & 進入（Press E to Level Up）
     # ------------------------------------------------------------------
     def _get_nearest_levelup_rect(self) -> pg.Rect | None:
@@ -750,16 +776,10 @@ class GameScene(Scene):
             self.settings_overlay.close()
             scene_manager.change_scene("levelup")
 
- 
     # ------------------------------------------------------------------
     # 草叢觸發 BushScene（隨機 encounter）
     # ------------------------------------------------------------------
     def _check_bush_interaction(self) -> None:
-        """
-        寶可夢風格的隨機遇敵：
-        - 玩家每次「從非草叢 → 踩進草叢」時，有機率進入 BushScene（猜歌）
-        - 觸發後會有一段全域冷卻時間，在冷卻內不會再觸發
-        """
         player = self.game_manager.player
         if not player:
             self._in_bush_last_frame = False
@@ -771,23 +791,15 @@ class GameScene(Scene):
             return
 
         player_rect = player.animation.rect
-
-        # 這一幀是否在任一草叢上
         in_bush_now = any(player_rect.colliderect(r) for r in bush_rects)
 
-        # 只有在「上一幀不在草叢、這一幀剛踏進草叢」時才考慮觸發
         if in_bush_now and not self._in_bush_last_frame:
             now = time.time()
-
-            # 冷卻結束才可能觸發
             if now >= self.bush_global_cooldown_until:
-                # 隨機 roll 機率
                 if random.random() < self.BUSH_ENCOUNTER_PROB:
                     scene_manager.change_scene("bush")
-                    # 設定冷卻時間
                     self.bush_global_cooldown_until = now + self.BUSH_COOLDOWN_SEC
 
-        # 記錄本幀狀態，下次比較用
         self._in_bush_last_frame = in_bush_now
 
     # ------------------------------------------------------------------
@@ -822,13 +834,12 @@ class GameScene(Scene):
         self._on_bed_last_frame = on_bed_now
 
     # ------------------------------------------------------------------
-    # 敵人：隨機位置 + 10 分鐘 respawn
+    # 敵人：隨機位置 + respawn
     # ------------------------------------------------------------------
     def _find_random_enemy_spawn_position(self) -> Position | None:
         tile = GameSettings.TILE_SIZE
         cur_map = self.game_manager.current_map
 
-        # ✅ 優先使用 battlefield 區域
         battlefield_rects = getattr(cur_map, "get_battlefield_rects", lambda: [])()
         if battlefield_rects:
             for _ in range(200):
@@ -839,9 +850,7 @@ class GameScene(Scene):
 
                 if self.game_manager.check_collision(rect):
                     continue
-                if self.game_manager.player and rect.colliderect(
-                    self.game_manager.player.animation.rect
-                ):
+                if self.game_manager.player and rect.colliderect(self.game_manager.player.animation.rect):
                     continue
 
                 overlap = False
@@ -854,23 +863,15 @@ class GameScene(Scene):
 
                 return Position(x, y)
 
-            # 找不到就放棄
             return None
 
-        # 🔁 如果沒有 battlefield layer，可以選擇：
-        # - return None → 在這張地圖完全不生敵人
-        # - 或維持原本「整張地圖亂挑」的行為
-        # 你只想讓 map.tmx 有敵人，而 map.tmx 之後會加 battlefield layer，
-        # 所以這裡直接 return None 就好：
         return None
-
 
     def _init_enemy_trainers_for_current_map(self) -> None:
         if self.game_manager.current_map.path_name != "map.tmx":
             return
         trainers = self.game_manager.current_enemy_trainers
 
-        # 如果沒有任何訓練家，先創一些
         while len(trainers) < self.ENEMY_TARGET_COUNT:
             pos = self._find_random_enemy_spawn_position()
             if not pos:
@@ -896,11 +897,9 @@ class GameScene(Scene):
         now = time.time()
 
         for enemy in trainers:
-            # 正在戰鬥中的敵人，不處理（避免瞬移）
             if self.game_manager.current_enemy is enemy and self.game_manager.in_battle:
                 continue
 
-            # 已被打敗 → 看是否該重生
             if enemy.defeated:
                 if enemy.defeated_time is not None and now - enemy.defeated_time >= self.ENEMY_RESPAWN_SEC:
                     pos = self._find_random_enemy_spawn_position()
@@ -911,7 +910,6 @@ class GameScene(Scene):
                     enemy.defeated_time = None
                     enemy.last_spawn_time = now
             else:
-                # 沒被打，但已經站太久 → 換點
                 if now - enemy.last_spawn_time >= self.ENEMY_RESPAWN_SEC:
                     pos = self._find_random_enemy_spawn_position()
                     if pos:
@@ -920,12 +918,6 @@ class GameScene(Scene):
                         enemy.last_spawn_time = now
 
     def _check_enemy_battle_trigger(self) -> None:
-        """
-        敵人戰鬥觸發：
-        - 前提：敵人已偵測到玩家（enemy.detected == True）
-        - 玩家按 SPACE 才會進入 BattleScene
-        - 一次只會進入一場戰鬥
-        """
         if self.game_manager.in_battle:
             return
         player = self.game_manager.player
@@ -933,10 +925,7 @@ class GameScene(Scene):
             return
 
         for enemy in self.game_manager.current_enemy_trainers:
-
-            # 玩家按 SPACE 才開戰
             if enemy.detected and input_manager.key_pressed(pg.K_SPACE):
-                # 標記正在戰鬥的敵人
                 self.game_manager.current_enemy = enemy
                 self.game_manager.in_battle = True
                 enemy.last_spawn_time = time.time()
@@ -966,6 +955,17 @@ class GameScene(Scene):
     # ------------------------------------------------------------------
     @override
     def update(self, dt: float) -> None:
+        self._dt_for_this_frame = dt
+
+        # ===== Chat：如果聊天打開，就鎖住走路/互動（只更新 chat）=====
+        if self.chat_overlay.is_open:
+            self.chat_overlay.update(dt)
+            return
+        else:
+            # 聊天沒開：T / Enter 打開（線上才有意義，但離線也不會炸）
+            if input_manager.key_pressed(pg.K_t) or input_manager.key_pressed(pg.K_RETURN):
+                self.chat_overlay.open()
+
         # 0. 商店 overlay
         if self.shop_manager.visible:
             self.shop_manager.update(dt)
@@ -983,11 +983,8 @@ class GameScene(Scene):
 
         # 2. 背包 overlay
         if self.backpack_overlay_visible:
-            
-            # 處理滾動輸入
             if input_manager.mouse_wheel != 0:
                 self.bp_scroll_y += input_manager.mouse_wheel * self.BP_SCROLL_SPEED
-                # 重新計算 hitboxes 並應用滾動限制
                 self._rebuild_backpack_hitboxes()
 
             self.backpack_back_button.update(dt)
@@ -1004,18 +1001,16 @@ class GameScene(Scene):
                 if self.shop_npc is None:
                     self.shop_npc = ShopNPC(self.game_manager)
                 self.game_manager.shop_npc = self.shop_npc
-                
             else:
                 self.shop_npc = None
                 self.game_manager.shop_npc = None
 
-            # 地圖切換時重新初始化敵人
             self._init_enemy_trainers_for_current_map()
 
         # Player
         if self.game_manager.player:
             self.game_manager.player.update(dt)
-
+            self._clamp_camera_to_map()
         # Enemies
         for enemy in self.game_manager.current_enemy_trainers:
             enemy.update(dt)
@@ -1027,12 +1022,14 @@ class GameScene(Scene):
         # Bag
         self.game_manager.bag.update(dt)
 
-        # Online
+        # ===== Online：送出 x/y/map + dir/moving =====
         if self.game_manager.player is not None and self.online_manager is not None:
             _ = self.online_manager.update(
                 self.game_manager.player.position.x,
                 self.game_manager.player.position.y,
                 self.game_manager.current_map.path_name,
+                self._player_dir_str(),
+                self._player_is_moving(),
             )
 
         # Bed / Bush / Shop / Evolve / Enemy battle & respawn
@@ -1040,7 +1037,7 @@ class GameScene(Scene):
         self._check_bush_interaction()
         self._check_shop_open()
         self._check_evolve_open()
-        self._check_levelup_open()          # ✅ 新增
+        self._check_levelup_open()
         self._check_enemy_battle_trigger()
         self._update_enemy_respawn()
 
@@ -1060,9 +1057,23 @@ class GameScene(Scene):
     # ------------------------------------------------------------------
     @override
     def draw(self, screen: pg.Surface) -> None:
-        # 1. Camera
+        # 1. Camera（自己算 + clamp）
         if self.game_manager.player:
-            camera = self.game_manager.player.camera
+            surf = self.game_manager.current_map._surface
+            map_w, map_h = surf.get_width(), surf.get_height()
+            sw, sh = GameSettings.SCREEN_WIDTH, GameSettings.SCREEN_HEIGHT
+
+            # 先把鏡頭放在玩家中心
+            cx = int(self.game_manager.player.position.x - sw // 2)
+            cy = int(self.game_manager.player.position.y - sh // 2)
+
+            # clamp：不讓鏡頭超出地圖
+            max_x = max(0, map_w - sw)
+            max_y = max(0, map_h - sh)
+            cx = max(0, min(cx, max_x))
+            cy = max(0, min(cy, max_y))
+
+            camera = PositionCamera(cx, cy)
         else:
             camera = PositionCamera(0, 0)
 
@@ -1072,6 +1083,8 @@ class GameScene(Scene):
         # 3. Player
         if self.game_manager.player:
             self.game_manager.player.draw(screen, camera)
+
+    # ...後面其他 draw 繼續用同一個 camera ...
 
         # 4. Shop NPC + hint
         if self.shop_npc and self.game_manager.current_map.path_name == "room.tmx":
@@ -1083,15 +1096,12 @@ class GameScene(Scene):
             self._draw_evolve_hint(screen, camera)
             self._draw_levelup_hint(screen, camera)
 
-
         # 5. 床回血特效
         if self.heal_effect_timer > 0 and self.game_manager.player:
             t = 1.0 - (self.heal_effect_timer / self.HEAL_EFFECT_DURATION)
             t = max(0.0, min(1.0, t))
 
-            pos_screen = camera.transform_position_as_position(
-                self.game_manager.player.position
-            )
+            pos_screen = camera.transform_position_as_position(self.game_manager.player.position)
 
             base_offset = GameSettings.TILE_SIZE * 0.8
             max_float = GameSettings.TILE_SIZE * 1.5
@@ -1109,17 +1119,39 @@ class GameScene(Scene):
         # 7. Bag UI
         self.game_manager.bag.draw(screen)
 
-        # 8. 線上玩家
+        # ===== 8. 線上玩家（方向 + moving 動畫）=====
         if self.online_manager and self.game_manager.player:
             list_online = self.online_manager.get_list_players()
-            for player in list_online:
-                if player["map"] == self.game_manager.current_map.path_name:
-                    cam = self.game_manager.player.camera
-                    pos = cam.transform_position_as_position(
-                        Position(player["x"], player["y"])
+            for p in list_online:
+                if p.get("map") != self.game_manager.current_map.path_name:
+                    continue
+
+                pid = int(p.get("id", -1))
+                if pid < 0:
+                    continue
+
+                if pid not in self.online_anims:
+                    # 用你目前選角的 sprite sheet（如果沒有，就用一個合理 fallback）
+                    sheet = getattr(GameSettings, "SELECTED_CHAR_SPRITE", "character/ow1.png")
+                    self.online_anims[pid] = Animation(
+                        sheet,
+                        ["down", "left", "right", "up"],
+                        4,
+                        (GameSettings.TILE_SIZE, GameSettings.TILE_SIZE),
                     )
-                    self.sprite_online.update_pos(pos)
-                    self.sprite_online.draw(screen)
+
+                anim = self.online_anims[pid]
+                anim.switch(str(p.get("dir", "down")))
+
+                if bool(p.get("moving", False)):
+                    anim.update(self._dt_for_this_frame)
+                else:
+                    anim.accumulator = 0.0
+
+                cam = self.game_manager.player.camera
+                pos = cam.transform_position_as_position(Position(p.get("x", 0), p.get("y", 0)))
+                anim.update_pos(pos)
+                anim.draw(screen)
 
         # 9. 右上角按鈕
         self.settings_button.draw(screen)
@@ -1141,7 +1173,6 @@ class GameScene(Scene):
         if player:
             mx = int(player.position.x * self.minimap_scale)
             my = int(player.position.y * self.minimap_scale)
-
             pg.draw.circle(
                 screen,
                 (255, 80, 80),
@@ -1158,6 +1189,7 @@ class GameScene(Scene):
         # 13. 設定 overlay（最後畫在最上層）
         if self.settings_overlay.visible:
             self.settings_overlay.draw(screen)
+
         # ===============================
         # World Level UI（左下角）
         # ===============================
@@ -1170,26 +1202,21 @@ class GameScene(Scene):
             (255, 255, 255)
         )
 
-        # 左下角留一點 padding
         x = 20
         y = GameSettings.SCREEN_HEIGHT - wl_text.get_height() - 20
 
-        # 可選：畫半透明底
-        bg = pg.Surface(
-            (wl_text.get_width() + 16, wl_text.get_height() + 10),
-            pg.SRCALPHA
-        )
+        bg = pg.Surface((wl_text.get_width() + 16, wl_text.get_height() + 10), pg.SRCALPHA)
         bg.fill((0, 0, 0, 140))
         screen.blit(bg, (x - 8, y - 5))
-
         screen.blit(wl_text, (x, y))
 
+        # ===== Chat：最上層 =====
+        self.chat_overlay.draw(screen)
 
     # ------------------------------------------------------------------
     # Navigation: shortest path (BFS) + player auto-walk
     # ------------------------------------------------------------------
     def start_auto_nav_to_tile(self, target_tile: tuple[int, int]) -> None:
-        """Called by NavigationOverlay. target_tile is (tx, ty) in tile coords."""
         if not self.game_manager.player:
             return
         start = self._player_tile()
@@ -1222,7 +1249,6 @@ class GameScene(Scene):
         start: tuple[int, int],
         goal: tuple[int, int],
     ) -> list[tuple[int, int]]:
-        """4-neighbor BFS on tile grid. Walkable determined by check_collision."""
         surf = self.game_manager.current_map._surface
         ts = GameSettings.TILE_SIZE
         w_tiles = surf.get_width() // ts
