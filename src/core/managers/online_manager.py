@@ -70,21 +70,28 @@ class OnlineManager:
         with self._lock:
             return list(self.list_players)
 
-    def update(self, x: float, y: float, map_name: str) -> bool:
-        """Queue position update (no dir / moving)."""
+    def update(
+        self,
+        x: float,
+        y: float,
+        map_name: str,
+        dir: str = "down",
+        moving: bool = False,
+    ) -> bool:
         if self.player_id == -1:
             return False
         try:
-            # HINT: This part might be helpful for direction change
-            # Maybe you can add other parameters?
             self._update_queue.put_nowait({
                 "x": x,
                 "y": y,
                 "map": map_name,
+                "dir": dir,
+                "moving": moving,
             })
             return True
         except queue.Full:
             return False
+
 
     def start(self) -> None:
         if self._ws_thread and self._ws_thread.is_alive():
@@ -193,11 +200,14 @@ class OnlineManager:
                             # HINT: This part might be helpful for direction change
                             # Maybe you can add other parameters?
                             filtered.append({
-                                "id": pid,
-                                "x": float(player_data.get("x", 0)),
-                                "y": float(player_data.get("y", 0)),
-                                "map": str(player_data.get("map", "")),
-                            })
+                            "id": pid,
+                            "x": float(player_data.get("x", 0)),
+                            "y": float(player_data.get("y", 0)),
+                            "map": str(player_data.get("map", "")),
+                            "dir": str(player_data.get("dir", "down")),
+                            "moving": bool(player_data.get("moving", False)),
+                        })
+
                     self.list_players = filtered
 
             elif msg_type == "chat_update":
@@ -243,7 +253,10 @@ class OnlineManager:
                             "x": latest_update.get("x"),
                             "y": latest_update.get("y"),
                             "map": latest_update.get("map"),
+                            "dir": latest_update.get("dir", "down"),
+                            "moving": bool(latest_update.get("moving", False)),
                         }
+
                         await websocket.send(json.dumps(message))
                         last_update = now
 

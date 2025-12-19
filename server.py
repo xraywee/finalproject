@@ -1,75 +1,134 @@
+import asyncio
+import json
+import time
+from typing import Dict, Any
+
+import websockets
+from websockets.server import WebSocketServerProtocol
+
 from server.playerHandler import PlayerHandler
 
-from http.server import BaseHTTPRequestHandler, HTTPServer
-import json
 PORT = 8989
 
 PLAYER_HANDLER = PlayerHandler()
 PLAYER_HANDLER.start()
-    
-class Handler(BaseHTTPRequestHandler):
-    # def log_message(self, fmt, *args):
-    #     return
 
-    def do_GET(self):
-        if self.path == "/":
-            self._json(200, {"status": "ok"})
-            return
-            
-        if self.path == "/register":
-            pid = PLAYER_HANDLER.register()
-            self._json(200, {"message": "registration successful", "id": pid})
-            return
+# ws -> pid
+CLIENTS: Dict[WebSocketServerProtocol, int] = {}
 
-        if self.path == "/players":
-            self._json(200, {"players": PLAYER_HANDLER.list_players()})
-            return
+CHAT_ID = 0
 
-        self._json(404, {"error": "not_found"})
 
-    def do_POST(self):
-        if self.path != "/players":
-            self._json(404, {"error": "not_found"})
-            return
+def players_payload() -> dict[str, Any]:
+    return {
+        "type": "players_update",
+        "players": PLAYER_HANDLER.list_players(),
+    }
 
-        length = int(self.headers.get("Content-Length", "0"))
+
+async def broadcast(payload: dict[str, Any]) -> None:
+    if not CLIENTS:
+        return
+    msg = json.dumps(payload)
+    dead: list[WebSocketServerProtocol] = []
+    for ws in list(CLIENTS.keys()):
         try:
-            body = self.rfile.read(length)
-            data = json.loads(body.decode("utf-8"))
+            await ws.send(msg)
         except Exception:
-            self._json(400, {"error": "invalid_json"})
-            return
+            dead.append(ws)
 
-        missing = [k for k in ("id", "x", "y", "map") if k not in data]
-        if missing:
-            self._json(400, {"error": "bad_fields", "missing": missing})
-            return
+    # cleanup
+    for ws in dead:
+        pid = CLIENTS.pop(ws, None)
+        if pid is not None:
+            try:
+                PLAYER_HANDLER.unregister(pid)
+            except Exception:
+                pass
 
+
+async def handler(ws: WebSocketServerProtocol):
+    global CHAT_ID
+
+    # 1) Register
+    pid = PLAYER_HANDLER.register()
+    CLIENTS[ws] = pid
+    print(f"[Server] client connected pid={pid}")
+
+    # tell client its id
+    await ws.send(json.dumps({"type": "registered", "id": pid}))
+
+    # broadcast current players
+    await broadcast(players_payload())
+
+    try:
+        async for message in ws:
+            try:
+                data = json.loads(message)
+            except Exception:
+                await ws.send(json.dumps({"type": "error", "message": "invalid json"}))
+                continue
+
+            t = data.get("type")
+
+            # 2) Player update
+            if t == "player_update":
+                x = float(data.get("x", 0))
+                y = float(data.get("y", 0))
+                map_name = str(data.get("map", ""))
+
+                # optional fields for your 2 pts
+                dir_ = str(data.get("dir", "down"))
+                moving = bool(data.get("moving", False))
+
+                # If your playerHandler.update supports (dir,moving), use it; otherwise fallback
+                try:
+                    ok = PLAYER_HANDLER.update(pid, x, y, map_name, dir_, moving)
+                except TypeError:
+                    ok = PLAYER_HANDLER.update(pid, x, y, map_name)
+
+                if not ok:
+                    await ws.send(json.dumps({"type": "error", "message": "update failed"}))
+                    continue
+
+                await broadcast(players_payload())
+
+            # 3) Chat
+            elif t == "chat_send":
+                text = str(data.get("text", "")).strip()
+                if text:
+                    CHAT_ID += 1
+                    chat_msg = {
+                        "id": CHAT_ID,
+                        "from": f"Player{pid}",
+                        "pid": pid,
+                        "text": text,
+                        "time": time.time(),
+                    }
+                    await broadcast({"type": "chat_update", "messages": [chat_msg]})
+
+            else:
+                await ws.send(json.dumps({"type": "error", "message": f"unknown type: {t}"}))
+
+    except Exception as e:
+        print(f"[Server] ws error pid={pid}: {e}")
+
+    finally:
+        # disconnect
+        CLIENTS.pop(ws, None)
         try:
-            pid = int(data["id"])
-            x = float(data["x"])
-            y = float(data["y"])
-            map_name = str(data["map"])
-        except (ValueError, TypeError):
-            self._json(400, {"error": "bad_fields"})
-            return
+            PLAYER_HANDLER.unregister(pid)
+        except Exception:
+            pass
+        print(f"[Server] client disconnected pid={pid}")
+        await broadcast(players_payload())
 
-        ok = PLAYER_HANDLER.update(pid, x, y, map_name)
-        if not ok:
-            self._json(404, {"error": "player_not_found"})
-            return
 
-        self._json(200, {"success": True})
+async def main():
+    print(f"[Server] WebSocket running on localhost:{PORT}")
+    async with websockets.serve(handler, "localhost", PORT):
+        await asyncio.Future()  # run forever
 
-    # Utility for JSON responses
-    def _json(self, code: int, obj: object) -> None:
-        data = json.dumps(obj).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
 
 if __name__ == "__main__":
-    print(f"[Server] Running on localhost with port {PORT}")
-    HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    asyncio.run(main())
