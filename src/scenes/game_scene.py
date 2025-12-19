@@ -15,6 +15,7 @@ from src.core.managers.shop_manager import ShopManager
 from src.entities.enemy_trainer import EnemyTrainer
 
 from src.scenes.gamesceneoverlays.settings_overlay import SettingsOverlay
+from src.scenes.gamesceneoverlays.navigation_overlay import NavigationOverlay
 
 
 class GameScene(Scene):
@@ -221,6 +222,18 @@ class GameScene(Scene):
             on_click=self._open_backpack_overlay,
         )
 
+        nav_x = bag_x
+        nav_y = bag_y + btn_size + 8
+        self.nav_button = Button(
+            "UI/nav.png",
+            "UI/nav_hover.png",
+            nav_x,
+            nav_y,
+            btn_size,
+            btn_size,
+            on_click=self._open_navigation_overlay,
+        )
+
         # ---------- Minimap ----------
         full_map_surface = self.game_manager.current_map._surface
         map_w = full_map_surface.get_width()
@@ -244,6 +257,7 @@ class GameScene(Scene):
 
         # ---------- 設定 Overlay ----------
         self.settings_overlay = SettingsOverlay(self)
+        self.navigation_overlay = NavigationOverlay(self)
 
         # 初始化目前這張地圖的敵人位置
         self._init_enemy_trainers_for_current_map()
@@ -274,6 +288,8 @@ class GameScene(Scene):
         if self.online_manager:
             self.online_manager.exit()
 
+    # ... (前面的程式碼保持不變)
+
     # ------------------------------------------------------------------
     # Overlay 開關
     # ------------------------------------------------------------------
@@ -283,14 +299,22 @@ class GameScene(Scene):
     def _open_backpack_overlay(self) -> None:
         self.backpack_overlay_visible = True
         self.settings_overlay.close()
+        self.navigation_overlay.close() # 確保導航關閉
         # ⭐ 重設滾動位置
         self.bp_scroll_y = 0.0 
         self._rebuild_backpack_hitboxes()
 
-
     def _close_backpack_overlay(self) -> None:
         self.backpack_overlay_visible = False
 
+    # ⭐ 新增：導航 Overlay 開啟方法
+    def _open_navigation_overlay(self) -> None:
+        """開啟導航選單，並關閉其他相互衝突的 UI"""
+        self.navigation_overlay.open()
+        self.backpack_overlay_visible = False
+        self.settings_overlay.close()
+
+# ... (中間的程式碼保持不變)
     # ------------------------------------------------------------------
     # ⭐ [新增] 圖片裁切方法
     # ------------------------------------------------------------------
@@ -952,6 +976,11 @@ class GameScene(Scene):
             self.settings_overlay.update(dt)
             return
 
+        # 1.5 導航視窗
+        if self.navigation_overlay.visible:
+            self.navigation_overlay.update(dt)
+            return
+
         # 2. 背包 overlay
         if self.backpack_overlay_visible:
             
@@ -1024,6 +1053,7 @@ class GameScene(Scene):
         # 右上角按鈕
         self.settings_button.update(dt)
         self.bag_button.update(dt)
+        self.nav_button.update(dt)
 
     # ------------------------------------------------------------------
     # Draw
@@ -1094,8 +1124,12 @@ class GameScene(Scene):
         # 9. 右上角按鈕
         self.settings_button.draw(screen)
         self.bag_button.draw(screen)
+        self.nav_button.draw(screen)
 
-        # 10. 背包 overlay
+        # 10. 導航 overlay
+        self.navigation_overlay.draw(screen)
+
+        # 11. 背包 overlay
         if self.backpack_overlay_visible:
             self._draw_backpack_overlay(screen)
             self.backpack_back_button.draw(screen)
@@ -1149,3 +1183,86 @@ class GameScene(Scene):
         screen.blit(bg, (x - 8, y - 5))
 
         screen.blit(wl_text, (x, y))
+
+
+    # ------------------------------------------------------------------
+    # Navigation: shortest path (BFS) + player auto-walk
+    # ------------------------------------------------------------------
+    def start_auto_nav_to_tile(self, target_tile: tuple[int, int]) -> None:
+        """Called by NavigationOverlay. target_tile is (tx, ty) in tile coords."""
+        if not self.game_manager.player:
+            return
+        start = self._player_tile()
+        path_tiles = self._bfs_shortest_path_tiles(start, target_tile)
+        if not path_tiles:
+            Logger.info(f"[NAV] No path from {start} to {target_tile}")
+            return
+
+        waypoints = [self._tile_to_world(t) for t in path_tiles[1:]]  # skip start
+        self.game_manager.player.start_auto_walk(waypoints)
+
+    def _player_tile(self) -> tuple[int, int]:
+        p = self.game_manager.player.position
+        ts = GameSettings.TILE_SIZE
+        return (int(p.x // ts), int(p.y // ts))
+
+    def _tile_to_world(self, t: tuple[int, int]) -> tuple[float, float]:
+        tx, ty = t
+        ts = GameSettings.TILE_SIZE
+        return (tx * ts, ty * ts)
+
+    def _is_walkable_tile(self, t: tuple[int, int]) -> bool:
+        tx, ty = t
+        ts = GameSettings.TILE_SIZE
+        rect = pg.Rect(tx * ts, ty * ts, ts, ts)
+        return not self.game_manager.check_collision(rect)
+
+    def _bfs_shortest_path_tiles(
+        self,
+        start: tuple[int, int],
+        goal: tuple[int, int],
+    ) -> list[tuple[int, int]]:
+        """4-neighbor BFS on tile grid. Walkable determined by check_collision."""
+        surf = self.game_manager.current_map._surface
+        ts = GameSettings.TILE_SIZE
+        w_tiles = surf.get_width() // ts
+        h_tiles = surf.get_height() // ts
+
+        def in_bounds(x: int, y: int) -> bool:
+            return 0 <= x < w_tiles and 0 <= y < h_tiles
+
+        if not in_bounds(*start) or not in_bounds(*goal):
+            return []
+        if not self._is_walkable_tile(goal):
+            return []
+
+        from collections import deque
+        q = deque([start])
+        prev: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
+
+        while q:
+            cur = q.popleft()
+            if cur == goal:
+                break
+            cx, cy = cur
+            for nx, ny in ((cx+1, cy), (cx-1, cy), (cx, cy+1), (cx, cy-1)):
+                if not in_bounds(nx, ny):
+                    continue
+                nt = (nx, ny)
+                if nt in prev:
+                    continue
+                if not self._is_walkable_tile(nt):
+                    continue
+                prev[nt] = cur
+                q.append(nt)
+
+        if goal not in prev:
+            return []
+
+        path: list[tuple[int, int]] = []
+        cur: tuple[int, int] | None = goal
+        while cur is not None:
+            path.append(cur)
+            cur = prev[cur]
+        path.reverse()
+        return path
